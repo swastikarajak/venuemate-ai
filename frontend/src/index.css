@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Proportional desktop scale for enhanced editorial legibility */
+  @media (min-width: 1024px) {
+    html {
+      font-size: 17.5px; /* ~10% scale across all rem typography */
+    }
+  }
+
+  @media (min-width: 1440px) {
+    html {
+      font-size: 18.5px; /* Comfortable readability on high-resolution displays */
+    }
+  }
+
+  :root {
+    /* Eventora Default Signature Variables (Warm Cream, Sage Green, Deep Forest) */
+    --bg-primary: #F2EFE7;
+    --bg-surface: #FAF9F6;
+    --bg-card: #FFFFFF;
+    --bg-subtle: #E8E4DA;
+    --text-primary: #292A26;
+    --text-secondary: #59574E;
+    --text-muted: #8C8B83;
+    --accent-primary: #87947C;
+    --accent-hover: #35483A;
+    --accent-subtle: #E5EADF;
+    --border-primary: #DCD5C5;
+    --border-focus: #87947C;
+    --badge-bg: #E9EFE6;
+    --badge-text: #35483A;
+    --card-shadow: 0 8px 30px rgba(41, 42, 38, 0.05);
+
+    --font-serif: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    font-size: 1rem;
+    line-height: 1.6;
+    letter-spacing: 0.005em;
+    transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-serif {
+    font-family: var(--font-serif);
+    font-feature-settings: "kern" 1, "liga" 1;
+    letter-spacing: -0.015em;
+  }
+}
+
+/* Custom desktop typography refinement for high legibility */
+@media (min-width: 1024px) {
+  .text-xs {
+    font-size: 0.85rem;
+    line-height: 1.35rem;
+  }
+  .text-sm {
+    font-size: 0.975rem;
+    line-height: 1.5rem;
+  }
+  .text-base {
+    font-size: 1.075rem;
+    line-height: 1.65rem;
+  }
+  .text-lg {
+    font-size: 1.225rem;
+    line-height: 1.75rem;
+  }
+}
+
+/* Custom Editorial Utilities driven by dynamic theme variables */
+.bg-theme-primary {
+  background-color: var(--bg-primary);
+}
+
+.bg-theme-surface {
+  background-color: var(--bg-surface);
+}
+
+.bg-theme-card {
+  background-color: var(--bg-card);
+}
+
+.bg-theme-subtle {
+  background-color: var(--bg-subtle);
+}
+
+.text-theme-primary {
+  color: var(--text-primary);
+}
+
+.text-theme-secondary {
+  color: var(--text-secondary);
+}
+
+.text-theme-muted {
+  color: var(--text-muted);
+}
+
+.text-theme-accent {
+  color: var(--accent-primary);
+}
+
+.bg-theme-accent {
+  background-color: var(--accent-primary);
+}
+
+.bg-theme-accent-subtle {
+  background-color: var(--accent-subtle);
+}
+
+.border-theme-primary {
+  border-color: var(--border-primary);
+}
+
+.border-theme-focus {
+  border-color: var(--border-focus);
+}
+
+.shadow-theme-card {
+  box-shadow: var(--card-shadow);
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-primary);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
