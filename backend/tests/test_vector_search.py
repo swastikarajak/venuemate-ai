@@ -38,6 +38,9 @@ def test_vector_service_hybrid_search():
     """Test VectorService indexing and hybrid filtering."""
     # Use isolated in-memory ChromaDB instance for testing
     vs = VectorService(in_memory=True)
+    existing = vs.collection.get()
+    if existing and existing.get("ids"):
+        vs.collection.delete(ids=existing["ids"])
 
     venue_sf = VenueRead(
         id="venue-sf-glass",

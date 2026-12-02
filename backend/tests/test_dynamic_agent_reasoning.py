@@ -1,7 +1,13 @@
 import pytest
 from httpx import AsyncClient
+from app.core.config import settings
 from app.schemas.venue import VenueRead
 from app.services.vector_service import vector_service
+
+
+@pytest.fixture(autouse=True)
+def _offline_llm_mode(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "mock_dev_key")
 
 
 @pytest.mark.asyncio

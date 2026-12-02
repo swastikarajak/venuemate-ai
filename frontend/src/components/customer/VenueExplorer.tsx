@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { Venue, VenueFilterParams, RankedVenueResult } from '../../types/venue';
 import type { Booking } from '../../types/booking';
-import { fetchVenues, searchVenuesSemantic, fetchVenueRecommendations, submitRecommendationFeedback } from '../../api/venues';
+import {
+  fetchVenues,
+  searchVenuesSemantic,
+  fetchVenueRecommendations,
+  submitRecommendationFeedback,
+  searchUnifiedVenues,
+} from '../../api/venues';
 import { VenueFilterBar, type ViewMode } from './VenueFilterBar';
 import { VenueCard } from './VenueCard';
 import { IndiaVenueMap } from './IndiaVenueMap';
@@ -24,7 +30,9 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
   const { activeCategory, theme } = useEventTheme();
   const [venues, setVenues] = useState<Venue[]>([]);
   const [rankedResults, setRankedResults] = useState<Record<string, RankedVenueResult>>({});
-  const [isSmartRankedMode, setIsSmartRankedMode] = useState(true);
+  const [isSmartRankedMode, setIsSmartRankedMode] = useState(false);
+  const [sourceCounts, setSourceCounts] = useState<{ verified: number; google: number } | null>(null);
+  const [discoveryWarning, setDiscoveryWarning] = useState<string | null>(null);
   const [semanticMatches, setSemanticMatches] = useState<
     Array<{ venue: Venue; score: number; reasons: string[] }>
   >([]);
@@ -58,38 +66,65 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
   const loadRankedVenues = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setDiscoveryWarning(null);
     try {
-      const response = await fetchVenueRecommendations({
+      const response: any = await fetchVenueRecommendations({
         event_type: activeCategory,
         location: filters.city || undefined,
+        lat: filters.locationDetail?.coordinates?.lat,
+        lng: filters.locationDetail?.coordinates?.lng,
+        radius_meters: filters.radius_meters || 15000,
         guest_count: filters.capacity_min || 150,
+        budget: filters.max_price_per_hour ? filters.max_price_per_hour * 5 : undefined,
+        include_google_places: filters.source !== 'eventora_verified',
       });
 
       const map: Record<string, RankedVenueResult> = {};
-      const venueList: Venue[] = response.results.map((r) => {
-        map[r.venue_id] = r;
-        return {
-          id: r.venue_id,
-          name: r.venue_name,
-          slug: r.venue_id,
-          short_description: r.why_recommended[0] || 'Verified event space',
-          city: r.city,
-          state: 'India',
-          capacity_min: r.capacity_min,
-          capacity_max: r.capacity_max,
-          price_per_hour: r.price_per_hour,
-          rating: r.rating,
-          reviews_count: r.reviews_count,
-          images: r.images,
-          is_active: true,
-          amenities: r.amenities.map((a, i) => ({ id: `am-${i}`, name: a, slug: a.toLowerCase(), category: 'Facility' })),
-        };
-      });
+      const venueList: Venue[] = response.results
+        .filter((r: RankedVenueResult) => {
+          const isExternal = r.source === 'google_places' || r.source === 'openstreetmap';
+          if (filters.source === 'google_places') return isExternal;
+          if (filters.source === 'eventora_verified') return !isExternal;
+          return true;
+        })
+        .map((r: RankedVenueResult) => {
+          const isExternal = r.source === 'google_places' || r.source === 'openstreetmap';
+          map[r.venue_id] = r;
+          return {
+            id: r.venue_id,
+            place_id: isExternal ? r.venue_id : null,
+            source: r.source || 'eventora_verified',
+            bookable_directly: r.bookable_directly ?? !isExternal,
+            name: r.venue_name,
+            slug: r.venue_id,
+            short_description: r.why_recommended[0] || 'Event space',
+            address: r.address,
+            city: r.city,
+            state: 'India',
+            capacity_min: r.capacity_min,
+            capacity_max: r.capacity_max,
+            price_per_hour: r.price_per_hour,
+            rating: r.rating,
+            reviews_count: r.reviews_count,
+            google_maps_uri: r.google_maps_uri,
+            availability_status: r.availability_status,
+            images: r.images,
+            is_active: true,
+            amenities: r.amenities.map((a, i) => ({
+              id: `am-${i}`,
+              name: a,
+              slug: a.toLowerCase(),
+              category: 'Facility',
+            })),
+          };
+        });
 
       setRankedResults(map);
       setVenues(venueList);
-    } catch (err: any) {
-      // fallback to standard catalog
+      if (response.warning) {
+        setDiscoveryWarning(response.warning);
+      }
+    } catch {
       const fallback = await fetchVenues(filters);
       setVenues(fallback);
     } finally {
@@ -97,20 +132,53 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
     }
   }, [activeCategory, filters]);
 
-  // Load standard venues
-  const loadVenues = useCallback(async (appliedFilters: VenueFilterParams) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const data = await fetchVenues(appliedFilters);
-      setVenues(data);
-      setSemanticMatches([]);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load verified venues from database');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  // Load Unified Discovery Venues (Eventora Verified DB + Live Google Places)
+  const loadVenues = useCallback(
+    async (appliedFilters: VenueFilterParams) => {
+      setIsLoading(true);
+      setError(null);
+      setDiscoveryWarning(null);
+      try {
+        const res = await searchUnifiedVenues({
+          location: appliedFilters.city,
+          lat: appliedFilters.locationDetail?.coordinates?.lat,
+          lng: appliedFilters.locationDetail?.coordinates?.lng,
+          radius_meters: appliedFilters.radius_meters || 15000,
+          event_type: activeCategory !== 'default' ? activeCategory : undefined,
+          category: appliedFilters.category,
+          keyword: appliedFilters.search_query,
+          source: appliedFilters.source || 'all',
+          limit: 12,
+        });
+
+        let filtered = res.venues;
+        if (appliedFilters.capacity_min != null) {
+          filtered = filtered.filter(
+            (v) => v.capacity_max == null || v.capacity_max >= appliedFilters.capacity_min!
+          );
+        }
+        if (appliedFilters.max_price_per_hour != null) {
+          filtered = filtered.filter(
+            (v) => v.price_per_hour == null || v.price_per_hour <= appliedFilters.max_price_per_hour!
+          );
+        }
+
+        setVenues(filtered);
+        setRankedResults({});
+        setSemanticMatches([]);
+        setSourceCounts({ verified: res.verified_count, google: res.google_places_count });
+        if (res.warning) {
+          setDiscoveryWarning(res.warning);
+        }
+      } catch (err: any) {
+        setError(err.message || 'Failed to discover venues');
+        setSourceCounts(null);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [activeCategory]
+  );
 
   const handleFeedbackSubmit = async (venueId: string, feedbackType: string) => {
     try {
@@ -305,7 +373,9 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {isSmartRankedMode ? 'Deterministic Smart Venue Ranking' : 'Standard Catalog View'}
+                {isSmartRankedMode
+                  ? 'Deterministic Smart Venue Ranking'
+                  : 'Live Venue Discovery (Google Places + Eventora)'}
               </span>
               <span
                 className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
@@ -314,13 +384,17 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
                   color: 'var(--badge-text)',
                 }}
               >
-                {isSmartRankedMode ? 'Multi-Criteria Engine' : 'All Venues'}
+                {isSmartRankedMode
+                  ? 'Multi-Criteria Engine'
+                  : sourceCounts
+                    ? `${sourceCounts.verified} Verified • ${sourceCounts.google} Google Places`
+                    : 'Real Places'}
               </span>
             </div>
             <p className="text-xs font-light" style={{ color: 'var(--text-secondary)' }}>
               {isSmartRankedMode
-                ? `Scoring venues based on budget fit, guest capacity, verified facilities, and suitability for ${activeCategory} events.`
-                : 'Browsing standard venue directory without weighted scoring.'}
+                ? `Scoring verified venues based on budget fit, guest capacity, verified facilities, and suitability for ${activeCategory} events.`
+                : 'Searching real-world hotels, banquet halls, and event venues via Google Places alongside Eventora Verified inventory.'}
             </p>
           </div>
         </div>
@@ -336,7 +410,7 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
           className="px-4 py-2 rounded-xl text-xs font-semibold border shadow-sm transition-all cursor-pointer flex items-center gap-2 hover:opacity-90"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>{isSmartRankedMode ? 'View Standard Catalog' : 'Enable Smart Ranking Engine'}</span>
+          <span>{isSmartRankedMode ? 'Switch to Live Google Discovery' : 'Enable Smart Ranking Engine'}</span>
         </button>
       </div>
 
@@ -375,6 +449,14 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
         activeCategory={activeCategory}
       />
 
+      {/* Discovery Warning Banner (e.g., Google Places key unset or quota warning while Verified DB remains available) */}
+      {discoveryWarning && (
+        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{discoveryWarning}</span>
+        </div>
+      )}
+
       {/* Error Banner if any */}
       {error && (
         <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between">
@@ -398,6 +480,8 @@ export const VenueExplorer: React.FC<VenueExplorerProps> = ({
         <IndiaVenueMap
           venues={venues}
           selectedCity={filters.city}
+          selectedLocationDetail={filters.locationDetail}
+          radiusMeters={filters.radius_meters}
           onSelectCity={handleCityChangeFromMap}
           onSelectVenue={setSelectedVenue}
         />

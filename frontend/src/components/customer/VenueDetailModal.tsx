@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import type { Venue, VenueDetail, AvailabilitySlot } from '../../types/venue';
+import type { Venue, VenueDetail, AvailabilitySlot, RealVenueDetailResponse } from '../../types/venue';
 import type { PriceQuote, Booking } from '../../types/booking';
 import type { EventCategory } from '../../theme/types';
 import { useEventTheme } from '../../theme/ThemeContext';
-import { fetchVenueById, fetchVenueSlots } from '../../api/venues';
+import { fetchVenueById, fetchVenueSlots, fetchRealVenueDetails } from '../../api/venues';
 import { calculateQuote, createBookingDraft } from '../../api/bookings';
 import { SlotCalendar } from './SlotCalendar';
 import { BookingWizardModal } from '../booking/BookingWizardModal';
@@ -31,6 +31,9 @@ import {
   Mic,
   Palette,
   Ticket,
+  Globe,
+  Phone,
+  ExternalLink,
 } from 'lucide-react';
 
 interface VenueDetailModalProps {
@@ -309,7 +312,10 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     initialCategory || (globalCategory !== 'default' ? globalCategory : 'wedding')
   );
 
+  const isGooglePlace = venue.source === 'google_places' || venue.source === 'openstreetmap';
+  const isOsmPlace = venue.source === 'openstreetmap';
   const [detail, setDetail] = useState<VenueDetail | null>(null);
+  const [realDetail, setRealDetail] = useState<RealVenueDetailResponse | null>(null);
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -333,18 +339,42 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
 
   const eventConfig = EVENT_CONFIGURATIONS[selectedCategory] || EVENT_CONFIGURATIONS.wedding;
 
-  const images = venue.images && venue.images.length > 0
-    ? venue.images
-    : ['https://images.unsplash.com/photo-1519167758481-83f550bb49b3?auto=format&fit=crop&w=1200&q=80'];
+  const effectiveImages =
+    realDetail?.images && realDetail.images.length > 0
+      ? realDetail.images
+      : venue.images && venue.images.length > 0
+        ? venue.images
+        : ['https://images.unsplash.com/photo-1519167758481-83f550bb49b3?auto=format&fit=crop&w=1200&q=80'];
 
+  const images = effectiveImages;
   const currentImage = images[activeImageIndex] || images[0];
+  const currentPhotoCredits =
+    realDetail?.photos?.[activeImageIndex]?.author_attributions ||
+    venue.photos?.[activeImageIndex]?.author_attributions ||
+    [];
 
-  // Load detailed venue specs and availability slots
+  // Load detailed venue specs (Google Places details vs Eventora DB details + slots)
   useEffect(() => {
     let isMounted = true;
     async function loadData() {
       setIsLoading(true);
       setError(null);
+      if (isGooglePlace) {
+        try {
+          const gpDetail = await fetchRealVenueDetails(venue.place_id || venue.id);
+          if (isMounted) {
+            setRealDetail(gpDetail);
+          }
+        } catch (err: any) {
+          if (isMounted) {
+            setError(err.message || 'Failed to load live Google Places venue details');
+          }
+        } finally {
+          if (isMounted) setIsLoading(false);
+        }
+        return;
+      }
+
       try {
         const [venueDetail, venueSlots] = await Promise.all([
           fetchVenueById(venue.id),
@@ -354,7 +384,6 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
           setDetail(venueDetail);
           setSlots(venueSlots);
 
-          // Find first available slot to auto-select
           const firstAvail = venueSlots.find((s) => s.is_available);
           if (firstAvail) {
             setSelectedDate(firstAvail.date);
@@ -376,11 +405,11 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [venue.id]);
+  }, [venue.id, venue.place_id, isGooglePlace]);
 
-  // Recalculate deterministic price quote whenever slot or guest count changes
+  // Recalculate deterministic price quote whenever slot or guest count changes (Eventora Verified only)
   useEffect(() => {
-    if (!selectedDate || !selectedSlot) {
+    if (isGooglePlace || !selectedDate || !selectedSlot) {
       setQuote(null);
       return;
     }
@@ -453,11 +482,14 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     }
   };
 
-  const formattedHourlyRate = new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(venue.price_per_hour);
+  const formattedHourlyRate =
+    venue.price_per_hour != null
+      ? new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        maximumFractionDigits: 0,
+      }).format(venue.price_per_hour)
+      : 'Needs confirmation';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
@@ -490,9 +522,15 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
 
             <div className="flex items-center gap-1 px-2.5 py-1 bg-amber-500/15 border border-amber-500/30 rounded-full text-xs font-semibold text-amber-700 dark:text-amber-300 flex-shrink-0">
               <Star className="w-3.5 h-3.5 fill-current" />
-              <span>{venue.rating.toFixed(1)}</span>
-              <span className="text-[10px] opacity-75">({venue.reviews_count})</span>
+              <span>{(realDetail?.rating ?? venue.rating) != null ? (realDetail?.rating ?? venue.rating)!.toFixed(1) : 'N/A'}</span>
+              <span className="text-[10px] opacity-75">({realDetail?.reviews_count ?? venue.reviews_count ?? 0})</span>
             </div>
+            {isGooglePlace && (
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                <Globe className="w-3 h-3" />
+                <span>{isOsmPlace ? 'OpenStreetMap' : 'Google Places'}</span>
+              </span>
+            )}
           </div>
 
           <button
@@ -548,15 +586,15 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 style={
                   isSelected
                     ? {
-                        backgroundColor: 'var(--accent-primary)',
-                        color: '#FFFFFF',
-                        borderColor: 'var(--accent-primary)',
-                      }
+                      backgroundColor: 'var(--accent-primary)',
+                      color: '#FFFFFF',
+                      borderColor: 'var(--accent-primary)',
+                    }
                     : {
-                        backgroundColor: 'var(--bg-card)',
-                        borderColor: 'var(--border-primary)',
-                        color: 'var(--text-secondary)',
-                      }
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-primary)',
+                      color: 'var(--text-secondary)',
+                    }
                 }
                 className="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
               >
@@ -609,7 +647,11 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
 
                 <div className="text-xs bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/20 font-semibold flex items-center gap-1.5 self-start sm:self-auto">
                   <Users className="w-3.5 h-3.5" />
-                  <span>Verified Capacity: {venue.capacity_min} - {venue.capacity_max} guests</span>
+                  <span>
+                    {venue.capacity_min != null && venue.capacity_max != null
+                      ? `Verified Capacity: ${venue.capacity_min} - ${venue.capacity_max} guests`
+                      : 'Capacity: Needs confirmation'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -622,16 +664,32 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => setActiveImageIndex(idx)}
-                    className={`relative w-20 h-14 rounded-xl overflow-hidden flex-shrink-0 border-2 transition-all cursor-pointer ${
-                      activeImageIndex === idx
+                    className={`relative w-20 h-14 rounded-xl overflow-hidden flex-shrink-0 border-2 transition-all cursor-pointer ${activeImageIndex === idx
                         ? 'border-current shadow-md scale-105'
                         : 'border-transparent opacity-60 hover:opacity-100'
-                    }`}
+                      }`}
                     style={activeImageIndex === idx ? { borderColor: 'var(--accent-primary)' } : {}}
                   >
                     <img src={img} alt="" className="w-full h-full object-cover" />
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* Google Places Attribution & Unverified Listing Notice */}
+            {isGooglePlace && (
+              <div className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-start sm:items-center gap-2 text-blue-800 dark:text-blue-200">
+                  <Globe className="w-4 h-4 flex-shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    <strong>Real-world place via {isOsmPlace ? 'OpenStreetMap' : 'Google Places'}.</strong> Pricing, hall capacity, facilities, and event availability require direct confirmation with the venue.
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 whitespace-nowrap">
+                  {currentPhotoCredits.length > 0
+                    ? `Photo: ${currentPhotoCredits[0]} • Powered by Google`
+                    : realDetail?.attribution_text || (isOsmPlace ? '© OpenStreetMap contributors' : 'Powered by Google')}
+                </span>
               </div>
             )}
           </div>
@@ -738,15 +796,95 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                   style={{ color: 'var(--text-primary)' }}
                   className="text-sm font-semibold uppercase tracking-wider mb-2"
                 >
-                  About the Heritage Landmark
+                  {isGooglePlace ? 'Place Overview & Real Metadata' : 'About the Heritage Landmark'}
                 </h3>
                 <p
                   style={{ color: 'var(--text-secondary)' }}
                   className="text-xs sm:text-sm leading-relaxed font-light"
                 >
-                  {detail?.description || venue.short_description}
+                  {realDetail?.description || detail?.description || venue.short_description}
                 </p>
               </div>
+
+              {/* Google Places Real Contact, Links & Opening Hours */}
+              {isGooglePlace && (
+                <div
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-primary)',
+                  }}
+                  className="p-4 rounded-2xl border space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }} className="block text-[11px] uppercase font-semibold">
+                        Formatted Address
+                      </span>
+                      <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+                        {realDetail?.address || venue.address || `${venue.city}, ${venue.state}`}
+                      </span>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }} className="block text-[11px] uppercase font-semibold">
+                        Place Category &amp; Status
+                      </span>
+                      <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+                        {realDetail?.primary_type_display || venue.primary_type_display || 'Event Venue'}
+                        {realDetail?.business_status ? ` • ${realDetail.business_status}` : ''}
+                      </span>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }} className="block text-[11px] uppercase font-semibold">
+                        Phone Number
+                      </span>
+                      {(realDetail?.phone_number || venue.phone_number) ? (
+                        <a
+                          href={`tel:${realDetail?.phone_number || venue.phone_number}`}
+                          style={{ color: 'var(--accent-primary)' }}
+                          className="font-semibold inline-flex items-center gap-1 hover:underline"
+                        >
+                          <Phone className="w-3 h-3" />
+                          <span>{realDetail?.phone_number || venue.phone_number}</span>
+                        </a>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>Not available</span>
+                      )}
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }} className="block text-[11px] uppercase font-semibold">
+                        Official Website
+                      </span>
+                      {(realDetail?.website_uri || venue.website_uri) ? (
+                        <a
+                          href={(realDetail?.website_uri || venue.website_uri)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: 'var(--accent-primary)' }}
+                          className="font-semibold inline-flex items-center gap-1 hover:underline truncate"
+                        >
+                          <span>Visit Website</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>Not available</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {realDetail?.opening_hours && realDetail.opening_hours.length > 0 && (
+                    <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <span style={{ color: 'var(--text-muted)' }} className="block text-[11px] uppercase font-semibold mb-1">
+                        Opening Hours
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        {realDetail.opening_hours.map((line, i) => (
+                          <div key={i}>{line}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Standard Amenities List */}
               <div>
@@ -756,22 +894,28 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 >
                   Core Venue Facilities
                 </h4>
-                <div className="flex flex-wrap gap-2">
-                  {venue.amenities.map((am) => (
-                    <span
-                      key={am.id}
-                      style={{
-                        backgroundColor: 'var(--bg-subtle)',
-                        borderColor: 'var(--border-primary)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      className="px-3 py-1 rounded-xl text-xs font-medium border flex items-center gap-1.5"
-                    >
-                      <Sparkles style={{ color: 'var(--accent-primary)' }} className="w-3 h-3" />
-                      <span>{am.name}</span>
-                    </span>
-                  ))}
-                </div>
+                {venue.amenities.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {venue.amenities.map((am) => (
+                      <span
+                        key={am.id}
+                        style={{
+                          backgroundColor: 'var(--bg-subtle)',
+                          borderColor: 'var(--border-primary)',
+                          color: 'var(--text-secondary)',
+                        }}
+                        className="px-3 py-1 rounded-xl text-xs font-medium border flex items-center gap-1.5"
+                      >
+                        <Sparkles style={{ color: 'var(--accent-primary)' }} className="w-3 h-3" />
+                        <span>{am.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--text-muted)' }} className="text-xs">
+                    Facilities &amp; AV inventory: Needs confirmation directly with venue.
+                  </p>
+                )}
               </div>
 
               {/* Venue Rules & Policy */}
@@ -782,7 +926,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                     className="text-xs font-semibold uppercase tracking-wider mb-2 flex items-center gap-1.5"
                   >
                     <ShieldCheck style={{ color: 'var(--accent-primary)' }} className="w-4 h-4" />
-                    <span>Venue Guidelines & Policies</span>
+                    <span>Venue Guidelines &amp; Policies</span>
                   </h4>
                   <ul
                     style={{ color: 'var(--text-secondary)' }}
@@ -809,84 +953,126 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                   style={{ color: 'var(--text-muted)' }}
                   className="text-[11px] uppercase tracking-wider font-semibold"
                 >
-                  Standard Hourly Rate
+                  {isGooglePlace ? 'Venue Pricing & Capacity' : 'Standard Hourly Rate'}
                 </div>
                 <div
                   style={{ color: 'var(--text-primary)' }}
-                  className="text-2xl sm:text-3xl font-extrabold mt-1"
+                  className={venue.price_per_hour != null ? 'text-2xl sm:text-3xl font-extrabold mt-1' : 'text-lg font-bold mt-1'}
                 >
                   {formattedHourlyRate}
-                  <span style={{ color: 'var(--text-muted)' }} className="text-xs font-normal ml-1">
-                    / hr
-                  </span>
+                  {venue.price_per_hour != null && (
+                    <span style={{ color: 'var(--text-muted)' }} className="text-xs font-normal ml-1">
+                      / hr
+                    </span>
+                  )}
                 </div>
 
-                <div
-                  className="mt-4 pt-3 border-t text-xs space-y-2"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-                >
-                  <div className="flex justify-between">
-                    <span>Base Reservation Fee:</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      ₹{(detail?.base_booking_fee || 15000).toLocaleString('en-IN')}
-                    </span>
+                {!isGooglePlace ? (
+                  <div
+                    className="mt-4 pt-3 border-t text-xs space-y-2"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                  >
+                    <div className="flex justify-between">
+                      <span>Base Reservation Fee:</span>
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        ₹{(detail?.base_booking_fee || 15000).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Mandatory Facility Cleaning:</span>
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        ₹{(detail?.cleaning_fee || 8000).toLocaleString('en-IN')}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Mandatory Facility Cleaning:</span>
-                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      ₹{(detail?.cleaning_fee || 8000).toLocaleString('en-IN')}
-                    </span>
+                ) : (
+                  <div
+                    className="mt-4 pt-3 border-t text-xs space-y-2"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                  >
+                    <div className="flex justify-between">
+                      <span>Hall Capacity:</span>
+                      <span className="font-semibold">Needs confirmation</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Event Availability:</span>
+                      <span className="font-semibold">Needs confirmation</span>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowWizard(true)}
-                style={{
-                  backgroundColor: 'var(--accent-primary)',
-                  color: '#FFFFFF',
-                }}
-                className="w-full py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 shadow-sm hover:opacity-90 transition-all cursor-pointer"
-              >
-                <Ticket className="w-4 h-4" />
-                <span>Multi-Step Booking Wizard</span>
-              </button>
+              <div className="space-y-2.5">
+                {!isGooglePlace ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowWizard(true)}
+                    style={{
+                      backgroundColor: 'var(--accent-primary)',
+                      color: '#FFFFFF',
+                    }}
+                    className="w-full py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 shadow-sm hover:opacity-90 transition-all cursor-pointer"
+                  >
+                    <Ticket className="w-4 h-4" />
+                    <span>Multi-Step Booking Wizard</span>
+                  </button>
+                ) : (
+                  (realDetail?.google_maps_uri || venue.google_maps_uri) && (
+                    <a
+                      href={(realDetail?.google_maps_uri || venue.google_maps_uri)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        backgroundColor: 'var(--accent-primary)',
+                        color: '#FFFFFF',
+                      }}
+                      className="w-full py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 shadow-sm hover:opacity-90 transition-all"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>{isOsmPlace ? 'Open on OpenStreetMap' : 'Open in Google Maps'}</span>
+                    </a>
+                  )
+                )}
 
-              {onAskConcierge && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onAskConcierge(
-                      venue,
-                      `I am planning a ${eventConfig.label} at ${venue.name} in ${venue.city}. What dates are available and what is the complete quotation for ${guestCount} guests?`
-                    );
-                  }}
-                  style={{
-                    backgroundColor: 'var(--accent-subtle)',
-                    borderColor: 'var(--accent-primary)',
-                    color: 'var(--accent-hover)',
-                  }}
-                  className="w-full py-2.5 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-2 transition-all cursor-pointer hover:shadow-sm"
-                >
-                  <Bot className="w-4 h-4" />
-                  <span>Plan with AI Concierge</span>
-                </button>
-              )}
+                {onAskConcierge && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onAskConcierge(
+                        venue,
+                        isGooglePlace
+                          ? `I am considering ${venue.name} in ${venue.city}. Can you generate an event blueprint and budget plan for ${guestCount} guests?`
+                          : `I am planning a ${eventConfig.label} at ${venue.name} in ${venue.city}. What dates are available and what is the complete quotation for ${guestCount} guests?`
+                      );
+                    }}
+                    style={{
+                      backgroundColor: 'var(--accent-subtle)',
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--accent-hover)',
+                    }}
+                    className="w-full py-2.5 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-2 transition-all cursor-pointer hover:shadow-sm"
+                  >
+                    <Bot className="w-4 h-4" />
+                    <span>Plan with AI Concierge</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Real-time Slot Availability Calendar */}
-          <div className="pt-4 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-            <SlotCalendar
-              slots={slots}
-              selectedDate={selectedDate}
-              selectedTimeSlot={selectedSlot}
-              onSelectSlot={handleSlotSelect}
-              isLoading={isLoading}
-            />
-          </div>
+          {/* Real-time Slot Availability Calendar (Eventora Verified Only) */}
+          {!isGooglePlace && (
+            <div className="pt-4 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <SlotCalendar
+                slots={slots}
+                selectedDate={selectedDate}
+                selectedTimeSlot={selectedSlot}
+                onSelectSlot={handleSlotSelect}
+                isLoading={isLoading}
+              />
+            </div>
+          )}
 
           {/* Live Deterministic Quotation & Proposal Draft Panel */}
           {selectedDate && selectedSlot && (
@@ -1001,12 +1187,12 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                             style={{ color: 'var(--text-secondary)' }}
                             className="block text-[11px] font-semibold uppercase tracking-wider mb-1"
                           >
-                            Guest Count ({venue.capacity_min} - {venue.capacity_max})
+                            Guest Count ({venue.capacity_min ?? 10} - {venue.capacity_max ?? 1000})
                           </label>
                           <input
                             type="number"
-                            min={venue.capacity_min}
-                            max={venue.capacity_max}
+                            min={venue.capacity_min ?? 1}
+                            max={venue.capacity_max ?? 5000}
                             value={guestCount}
                             onChange={(e) => setGuestCount(Number(e.target.value))}
                             style={{

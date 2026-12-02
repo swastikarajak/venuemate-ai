@@ -18,10 +18,16 @@ class CandidateVenueSummary(BaseModel):
     venue_id: str
     name: str
     city: str
-    capacity_max: int
-    price_per_hour: float
-    similarity_score: float
-    matched_reasons: List[str]
+    source: str = "eventora_verified"
+    bookable_directly: bool = True
+    capacity_max: Optional[int] = None
+    price_per_hour: Optional[float] = None
+    capacity_status: Optional[str] = None
+    pricing_status: Optional[str] = None
+    rating: Optional[float] = None
+    google_maps_uri: Optional[str] = None
+    similarity_score: float = 1.0
+    matched_reasons: List[str] = Field(default_factory=list)
 
 
 class PriceQuoteSummary(BaseModel):

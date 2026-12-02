@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { VenueFilterParams } from '../../types/venue';
+import type { SelectedLocation } from '../../types/location';
 import { useEventTheme } from '../../theme/ThemeContext';
 import type { EventCategory } from '../../theme/types';
 import { LocationSearch } from './LocationSearch';
@@ -69,6 +70,26 @@ const BUDGET_PRESETS = [
   { label: 'Luxury (₹75k+ / hr)', max: 150000 },
 ];
 
+const VENUE_CATEGORY_OPTIONS = [
+  { id: '', label: 'All Venue Types' },
+  { id: 'hotel', label: 'Hotels' },
+  { id: 'banquet_hall', label: 'Banquet Halls' },
+  { id: 'wedding_venue', label: 'Wedding Venues' },
+  { id: 'conference_center', label: 'Conference Centres' },
+  { id: 'convention_center', label: 'Convention Centres' },
+  { id: 'resort', label: 'Resorts' },
+  { id: 'restaurant', label: 'Restaurants with Event Space' },
+  { id: 'event_venue', label: 'Event Venues' },
+];
+
+const RADIUS_OPTIONS = [
+  { value: 5000, label: 'Within 5 km' },
+  { value: 10000, label: 'Within 10 km' },
+  { value: 15000, label: 'Within 15 km' },
+  { value: 25000, label: 'Within 25 km' },
+  { value: 50000, label: 'Within 50 km' },
+];
+
 export const VenueFilterBar: React.FC<VenueFilterBarProps> = ({
   filters,
   onFilterChange,
@@ -96,10 +117,11 @@ export const VenueFilterBar: React.FC<VenueFilterBarProps> = ({
     }
   };
 
-  const handleCitySelect = (cityName: string | undefined) => {
+  const handleCitySelect = (cityName: string | undefined, detail?: SelectedLocation) => {
     onFilterChange({
       ...filters,
       city: cityName,
+      locationDetail: detail,
     });
   };
 
@@ -253,8 +275,9 @@ export const VenueFilterBar: React.FC<VenueFilterBarProps> = ({
         <div className="lg:col-span-4">
           <LocationSearch
             selectedLocation={filters.city}
+            selectedLocationDetail={filters.locationDetail}
             onSelectLocation={handleCitySelect}
-            placeholder="Select Indian city or locality..."
+            placeholder="Search Indian city, locality, or landmark..."
           />
         </div>
 
@@ -293,6 +316,87 @@ export const VenueFilterBar: React.FC<VenueFilterBarProps> = ({
               <X className="w-3.5 h-3.5" />
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Source, Venue Category & Search Radius Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        {/* Source Filter */}
+        <div
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-primary)',
+          }}
+          className="flex items-center p-1 rounded-xl border"
+        >
+          {(['all', 'google_places', 'eventora_verified'] as const).map((src) => {
+            const active = (filters.source || 'all') === src;
+            const label =
+              src === 'all' ? 'All Sources' : src === 'google_places' ? 'Google Places' : 'Eventora Verified';
+            return (
+              <button
+                key={src}
+                type="button"
+                onClick={() => onFilterChange({ ...filters, source: src })}
+                style={
+                  active
+                    ? { backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }
+                    : { color: 'var(--text-secondary)' }
+                }
+                className="flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer truncate"
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Venue Category Selector */}
+        <div className="relative">
+          <select
+            value={filters.category || ''}
+            onChange={(e) => onFilterChange({ ...filters, category: e.target.value || undefined })}
+            style={{
+              backgroundColor: 'var(--bg-input)',
+              borderColor: 'var(--border-primary)',
+              color: 'var(--text-primary)',
+            }}
+            className="w-full pl-3.5 pr-8 py-2 rounded-xl border text-xs font-medium appearance-none focus:outline-none cursor-pointer"
+          >
+            {VENUE_CATEGORY_OPTIONS.map((opt) => (
+              <option key={opt.id || 'all'} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            style={{ color: 'var(--text-muted)' }}
+            className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          />
+        </div>
+
+        {/* Search Radius Selector */}
+        <div className="relative">
+          <select
+            value={filters.radius_meters || 15000}
+            onChange={(e) => onFilterChange({ ...filters, radius_meters: Number(e.target.value) })}
+            style={{
+              backgroundColor: 'var(--bg-input)',
+              borderColor: 'var(--border-primary)',
+              color: 'var(--text-primary)',
+            }}
+            className="w-full pl-3.5 pr-8 py-2 rounded-xl border text-xs font-medium appearance-none focus:outline-none cursor-pointer"
+          >
+            {RADIUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            style={{ color: 'var(--text-muted)' }}
+            className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          />
         </div>
       </div>
 

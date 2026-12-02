@@ -11,6 +11,8 @@ import {
   ArrowRight,
   ShieldCheck,
   CheckCircle2,
+  ExternalLink,
+  Globe,
 } from 'lucide-react';
 
 interface VenueCardProps {
@@ -117,13 +119,27 @@ export const VenueCard: React.FC<VenueCardProps> = ({
   };
 
   const themeBadge = getThemeBadge();
+  const isGooglePlace = venue.source === 'google_places' || venue.source === 'openstreetmap';
+  const isOsm = venue.source === 'openstreetmap';
 
-  // Price formatting in Indian Rupees
-  const formattedPrice = new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(venue.price_per_hour);
+  // Price formatting in Indian Rupees (never fabricate if unavailable)
+  const formattedPrice =
+    venue.price_per_hour != null
+      ? new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        maximumFractionDigits: 0,
+      }).format(venue.price_per_hour)
+      : 'Needs confirmation';
+
+  const capacityLabel =
+    venue.capacity_min != null && venue.capacity_max != null
+      ? `${venue.capacity_min} - ${venue.capacity_max} guests`
+      : 'Capacity: Needs confirmation';
+
+  const sourceBadgeLabel = isGooglePlace
+    ? `${venue.primary_type_display || (isOsm ? 'OpenStreetMap' : 'Google Places')} • Unverified`
+    : themeBadge.title;
 
   if (layout === 'list') {
     return (
@@ -159,9 +175,8 @@ export const VenueCard: React.FC<VenueCardProps> = ({
             title={isSaved ? 'Saved to favorites' : 'Save venue'}
           >
             <Heart
-              className={`w-4 h-4 transition-colors ${
-                isSaved ? 'fill-rose-500 text-rose-500' : 'text-slate-600 dark:text-slate-200'
-              }`}
+              className={`w-4 h-4 transition-colors ${isSaved ? 'fill-rose-500 text-rose-500' : 'text-slate-600 dark:text-slate-200'
+                }`}
             />
           </button>
 
@@ -178,20 +193,22 @@ export const VenueCard: React.FC<VenueCardProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span
                 style={{
-                  backgroundColor: themeBadge.bg,
-                  color: themeBadge.accent,
+                  backgroundColor: isGooglePlace ? 'rgba(59, 130, 246, 0.12)' : themeBadge.bg,
+                  color: isGooglePlace ? '#2563EB' : themeBadge.accent,
                 }}
                 className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide uppercase flex items-center gap-1"
               >
-                <ShieldCheck className="w-3 h-3" />
-                <span>{themeBadge.title}</span>
+                {isGooglePlace ? <Globe className="w-3 h-3" /> : <ShieldCheck className="w-3 h-3" />}
+                <span>{sourceBadgeLabel}</span>
               </span>
 
               <div className="flex items-center gap-1 text-xs lg:text-sm font-semibold">
                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                <span style={{ color: 'var(--text-primary)' }}>{venue.rating.toFixed(1)}</span>
+                <span style={{ color: 'var(--text-primary)' }}>
+                  {venue.rating != null ? venue.rating.toFixed(1) : 'N/A'}
+                </span>
                 <span style={{ color: 'var(--text-muted)' }} className="text-xs font-normal">
-                  ({venue.reviews_count})
+                  ({venue.reviews_count ?? 0})
                 </span>
               </div>
             </div>
@@ -235,11 +252,11 @@ export const VenueCard: React.FC<VenueCardProps> = ({
             <div className="flex items-center gap-5 text-xs lg:text-sm" style={{ color: 'var(--text-secondary)' }}>
               <div className="flex items-center gap-1.5">
                 <Users className="w-4 h-4 opacity-70" />
-                <span>{venue.capacity_min} - {venue.capacity_max} guests</span>
+                <span>{capacityLabel}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 opacity-70" />
-                <span>{themeBadge.tag}</span>
+                <span>{isGooglePlace ? 'Availability: Needs confirmation' : themeBadge.tag}</span>
               </div>
             </div>
 
@@ -248,7 +265,9 @@ export const VenueCard: React.FC<VenueCardProps> = ({
                 <div style={{ color: 'var(--text-primary)' }} className="text-base sm:text-lg lg:text-xl font-bold">
                   {formattedPrice}
                 </div>
-                <div style={{ color: 'var(--text-muted)' }} className="text-xs">per hour</div>
+                {venue.price_per_hour != null && (
+                  <div style={{ color: 'var(--text-muted)' }} className="text-xs">per hour</div>
+                )}
               </div>
 
               {onAskConcierge && (
@@ -325,11 +344,10 @@ export const VenueCard: React.FC<VenueCardProps> = ({
                     e.stopPropagation();
                     onToggleCompare(venue);
                   }}
-                  className={`px-2 py-1 rounded-full text-[10px] font-semibold backdrop-blur-md transition-all cursor-pointer shadow-sm ${
-                    isCompared
+                  className={`px-2 py-1 rounded-full text-[10px] font-semibold backdrop-blur-md transition-all cursor-pointer shadow-sm ${isCompared
                       ? 'bg-emerald-600 text-white'
                       : 'bg-black/50 text-white/90 hover:bg-black/70'
-                  }`}
+                    }`}
                   title={isCompared ? 'Remove from comparison' : 'Add to compare'}
                 >
                   {isCompared ? '✓ Compared' : '+ Compare'}
@@ -346,9 +364,8 @@ export const VenueCard: React.FC<VenueCardProps> = ({
                 title={isSaved ? 'Saved to favorites' : 'Save venue'}
               >
                 <Heart
-                  className={`w-3.5 h-3.5 transition-colors ${
-                    isSaved ? 'fill-rose-500 text-rose-500' : 'text-white'
-                  }`}
+                  className={`w-3.5 h-3.5 transition-colors ${isSaved ? 'fill-rose-500 text-rose-500' : 'text-white'
+                    }`}
                 />
               </button>
             </div>
@@ -365,9 +382,8 @@ export const VenueCard: React.FC<VenueCardProps> = ({
                     e.stopPropagation();
                     setActiveImageIndex(idx);
                   }}
-                  className={`w-1.5 h-1.5 rounded-full transition-all cursor-pointer ${
-                    activeImageIndex === idx ? 'w-4 bg-white' : 'bg-white/50'
-                  }`}
+                  className={`w-1.5 h-1.5 rounded-full transition-all cursor-pointer ${activeImageIndex === idx ? 'w-4 bg-white' : 'bg-white/50'
+                    }`}
                 />
               ))}
             </div>
@@ -389,23 +405,25 @@ export const VenueCard: React.FC<VenueCardProps> = ({
 
         {/* Content Body */}
         <div className="p-5 space-y-3">
-          {/* Theme Pill and Rating */}
+          {/* Theme / Source Pill and Rating */}
           <div className="flex items-center justify-between gap-2">
             <span
               style={{
-                backgroundColor: themeBadge.bg,
-                color: themeBadge.accent,
+                backgroundColor: isGooglePlace ? 'rgba(59, 130, 246, 0.12)' : themeBadge.bg,
+                color: isGooglePlace ? '#2563EB' : themeBadge.accent,
               }}
               className="px-2.5 py-0.5 rounded-full text-[11px] lg:text-xs font-semibold tracking-wider uppercase truncate"
             >
-              {themeBadge.title}
+              {sourceBadgeLabel}
             </span>
 
             <div className="flex items-center gap-1 text-xs lg:text-sm font-semibold flex-shrink-0">
               <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-              <span style={{ color: 'var(--text-primary)' }}>{venue.rating.toFixed(1)}</span>
+              <span style={{ color: 'var(--text-primary)' }}>
+                {venue.rating != null ? venue.rating.toFixed(1) : 'N/A'}
+              </span>
               <span style={{ color: 'var(--text-muted)' }} className="text-xs">
-                ({venue.reviews_count})
+                ({venue.reviews_count ?? 0})
               </span>
             </div>
           </div>
@@ -441,20 +459,46 @@ export const VenueCard: React.FC<VenueCardProps> = ({
           )}
 
           {/* Quick facilities tags */}
-          <div className="pt-1 flex flex-wrap gap-1.5">
-            {venue.amenities.slice(0, 3).map((am) => (
+          <div className="pt-1 flex flex-wrap gap-1.5 items-center">
+            {venue.amenities.length > 0 ? (
+              venue.amenities.slice(0, 3).map((am) => (
+                <span
+                  key={am.id}
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                  className="px-2 py-0.5 rounded-md text-xs font-medium border"
+                >
+                  {am.name}
+                </span>
+              ))
+            ) : (
               <span
-                key={am.id}
                 style={{
                   backgroundColor: 'var(--bg-subtle)',
                   borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)',
+                  color: 'var(--text-muted)',
                 }}
-                className="px-2 py-0.5 rounded-md text-xs font-medium border"
+                className="px-2 py-0.5 rounded-md text-[11px] font-medium border"
               >
-                {am.name}
+                {venue.facilities_status || 'Facilities: Needs confirmation'}
               </span>
-            ))}
+            )}
+            {isGooglePlace && venue.google_maps_uri && (
+              <a
+                href={venue.google_maps_uri}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                style={{ color: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline ml-auto"
+              >
+                <span>Maps</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </div>
         </div>
       </div>
@@ -462,24 +506,33 @@ export const VenueCard: React.FC<VenueCardProps> = ({
       {/* Footer Specs & CTA */}
       <div className="p-5 pt-0">
         <div
-          className="pt-3 border-t flex items-center justify-between"
+          className="pt-3 border-t flex items-center justify-between gap-2"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           {/* Capacity */}
           <div className="flex items-center gap-1.5 text-xs lg:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <Users className="w-3.5 h-3.5 opacity-70" />
-            <span>{venue.capacity_min} - {venue.capacity_max}</span>
+            <Users className="w-3.5 h-3.5 opacity-70 flex-shrink-0" />
+            <span className="truncate">
+              {venue.capacity_min != null && venue.capacity_max != null
+                ? `${venue.capacity_min} - ${venue.capacity_max}`
+                : 'Needs confirmation'}
+            </span>
           </div>
 
           {/* Hourly Rate & Recommendation Feedback */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-shrink-0">
             <div className="text-right">
-              <span style={{ color: 'var(--text-primary)' }} className="text-base lg:text-lg font-bold">
+              <span
+                style={{ color: 'var(--text-primary)' }}
+                className={venue.price_per_hour != null ? 'text-base lg:text-lg font-bold' : 'text-xs font-semibold'}
+              >
                 {formattedPrice}
               </span>
-              <span style={{ color: 'var(--text-muted)' }} className="text-xs block">
-                per hour
-              </span>
+              {venue.price_per_hour != null && (
+                <span style={{ color: 'var(--text-muted)' }} className="text-xs block">
+                  per hour
+                </span>
+              )}
             </div>
 
             {onFeedbackSubmit && (

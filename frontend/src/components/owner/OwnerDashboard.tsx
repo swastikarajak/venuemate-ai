@@ -290,7 +290,7 @@ export const OwnerDashboard: React.FC = () => {
                 {currentVenue.name}
               </h2>
               <div style={{ color: 'var(--text-muted)' }} className="text-xs mt-1">
-                {currentVenue.city}, {currentVenue.state} • Capacity: {currentVenue.capacity_min} - {currentVenue.capacity_max} attendees • Base Price: ₹{currentVenue.price_per_hour.toLocaleString('en-IN')}/hr
+                {currentVenue.city}, {currentVenue.state} • Capacity: {currentVenue.capacity_min ?? 'N/A'} - {currentVenue.capacity_max ?? 'N/A'} attendees • Base Price: {currentVenue.price_per_hour != null ? `₹${currentVenue.price_per_hour.toLocaleString('en-IN')}/hr` : 'Needs confirmation'}
               </div>
             </div>
 

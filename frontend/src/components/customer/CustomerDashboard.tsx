@@ -421,7 +421,7 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               </div>
               <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                 <span style={{ color: 'var(--accent-primary)' }} className="text-xs font-bold">
-                  ₹{v.price_per_hour.toLocaleString('en-IN')}/hr
+                  {v.price_per_hour != null ? `₹${v.price_per_hour.toLocaleString('en-IN')}/hr` : 'Needs confirmation'}
                 </span>
                 {onSelectVenue && (
                   <button

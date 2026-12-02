@@ -1,4 +1,5 @@
 import logging
+import math
 from typing import List, Dict, Optional, Tuple, Any
 from app.schemas.recommendation import (
     RankingWeights,
@@ -113,8 +114,43 @@ class RankingService:
         score = (len(matched) / len(required_facilities)) * 100.0
         return round(score, 2), matched, missing
 
-    def score_location(self, venue_city: str, venue_address: str, target_location: Optional[str]) -> float:
-        """Evaluates geographic proximity."""
+    @staticmethod
+    def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+        r = 6371.0
+        dlat = math.radians(lat2 - lat1)
+        dlng = math.radians(lng2 - lng1)
+        a = (
+            math.sin(dlat / 2) ** 2
+            + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlng / 2) ** 2
+        )
+        return 2 * r * math.asin(math.sqrt(a))
+
+    def score_location(
+        self,
+        venue_city: str,
+        venue_address: str,
+        target_location: Optional[str],
+        venue_lat: Optional[float] = None,
+        venue_lng: Optional[float] = None,
+        target_lat: Optional[float] = None,
+        target_lng: Optional[float] = None,
+    ) -> float:
+        """Evaluates geographic proximity using coordinates (when available) or city/locality matching."""
+        if (
+            venue_lat is not None
+            and venue_lng is not None
+            and target_lat is not None
+            and target_lng is not None
+        ):
+            dist_km = self._haversine_km(venue_lat, venue_lng, target_lat, target_lng)
+            if dist_km <= 5.0:
+                return 100.0
+            if dist_km <= 15.0:
+                return round(100.0 - ((dist_km - 5.0) / 10.0) * 15.0, 2)
+            if dist_km <= 35.0:
+                return round(85.0 - ((dist_km - 15.0) / 20.0) * 35.0, 2)
+            return round(max(15.0, 50.0 - (dist_km - 35.0) * 0.5), 2)
+
         if not target_location or not target_location.strip():
             return 100.0
 
@@ -199,20 +235,25 @@ class RankingService:
         venue_name: str,
         city: str,
         guest_count: int,
-        capacity_max: int,
-        estimated_cost: float,
+        capacity_max: Optional[int],
+        estimated_cost: Optional[float],
         budget: Optional[float],
         matched_facilities: List[str],
         missing_facilities: List[str],
         scores: ScoreBreakdown,
         event_type: str,
+        source: str = "eventora_verified",
+        unverified_fields: Optional[List[str]] = None,
     ) -> Tuple[List[str], List[str]]:
         """Generates transparent, grounded why-recommended and missing-requirements explanations."""
         why: List[str] = []
         missing: List[str] = []
+        unverified = set(unverified_fields or [])
 
         # 1. Capacity
-        if scores.capacity_score == 100.0:
+        if scores.capacity_score is None or capacity_max is None:
+            missing.append("Capacity: Needs confirmation directly with venue.")
+        elif scores.capacity_score == 100.0:
             utilization = int((guest_count / capacity_max) * 100)
             why.append(f"Ideal capacity for your {guest_count} guests ({utilization}% optimal room occupancy, max {capacity_max}).")
         elif scores.capacity_score > 0:
@@ -221,7 +262,9 @@ class RankingService:
             missing.append(f"Capacity shortfall: Venue max capacity is {capacity_max}, but you need space for {guest_count} guests.")
 
         # 2. Budget
-        if budget:
+        if scores.budget_score is None or estimated_cost is None:
+            missing.append("Pricing: Needs confirmation directly with venue.")
+        elif budget:
             if estimated_cost <= budget:
                 savings = budget - estimated_cost
                 if savings > 0:
@@ -234,24 +277,37 @@ class RankingService:
                 missing.append(f"Exceeds venue budget allocation by ₹{overrun:,.0f} (+{pct}%).")
 
         # 3. Location
-        if scores.location_score == 100.0:
-            why.append(f"Prime location match in {city}.")
-        elif scores.location_score >= 60.0:
-            why.append(f"Located in regional hub ({city}), accessible for event attendees.")
+        if scores.location_score is not None:
+            if scores.location_score == 100.0:
+                why.append(f"Prime location match in {city}.")
+            elif scores.location_score >= 60.0:
+                why.append(f"Located near target hub ({city}), accessible for event attendees.")
 
         # 4. Facilities
-        if matched_facilities:
-            items_str = ", ".join(matched_facilities[:3])
-            why.append(f"Includes verified facilities: {items_str}.")
-        if missing_facilities:
-            missing_str = ", ".join(missing_facilities)
-            missing.append(f"Lacks requested amenities: {missing_str} (external vendor recommended).")
+        if "facilities" in unverified:
+            missing.append("Facilities: Specific event equipment needs confirmation.")
+        else:
+            if matched_facilities:
+                items_str = ", ".join(matched_facilities[:3])
+                why.append(f"Includes verified facilities: {items_str}.")
+            if missing_facilities:
+                missing_str = ", ".join(missing_facilities)
+                missing.append(f"Lacks requested amenities: {missing_str} (external vendor recommended).")
 
-        # 5. Suitability
-        if scores.suitability_score >= 85.0:
-            why.append(f"Proven track record and architectural layout tailored for {event_type.title()} events.")
+        # 5. Suitability & Source note
+        if scores.suitability_score is not None and scores.suitability_score >= 85.0:
+            why.append(f"Venue profile well aligned for {event_type.title()} events.")
+        if source in ("google_places", "openstreetmap"):
+            label = "Google Places" if source == "google_places" else "OpenStreetMap"
+            why.append(f"Live {label} listing (verify booking availability & rates directly).")
 
         return why[:4], missing[:4]
+
+    @staticmethod
+    def _get_field(v: Any, key: str, default: Any = None) -> Any:
+        if isinstance(v, dict):
+            return v.get(key, default)
+        return getattr(v, key, default)
 
     def rank_venues(
         self,
@@ -260,34 +316,47 @@ class RankingService:
         slots_by_venue: Optional[Dict[str, List[Any]]] = None,
     ) -> List[RankedVenueResult]:
         """
-        Ranks venues deterministically using normalized multi-criteria weighted scoring.
+        Ranks Eventora Verified and/or Google Places venues deterministically using weighted scoring
+        strictly over verified attributes (zero fabricated scores for missing fields).
         """
         weights = request.weights or self.default_weights
         slots_by_venue = slots_by_venue or {}
         results: List[RankedVenueResult] = []
-
         duration = request.duration_hours or 5.0
 
         for v in venues:
-            # Extract venue attributes
-            v_id = str(getattr(v, "id", v.get("id") if isinstance(v, dict) else ""))
-            v_name = str(getattr(v, "name", v.get("name") if isinstance(v, dict) else ""))
-            v_city = str(getattr(v, "city", v.get("city") if isinstance(v, dict) else ""))
-            v_addr = str(getattr(v, "address", v.get("address") if isinstance(v, dict) else ""))
-            v_desc = str(getattr(v, "description", v.get("description") if isinstance(v, dict) else ""))
-            cap_min = int(getattr(v, "capacity_min", v.get("capacity_min", 1) if isinstance(v, dict) else 1))
-            cap_max = int(getattr(v, "capacity_max", v.get("capacity_max", 500) if isinstance(v, dict) else 500))
-            price_hr = float(getattr(v, "price_per_hour", v.get("price_per_hour", 5000.0) if isinstance(v, dict) else 5000.0))
-            cleaning_fee = float(getattr(v, "cleaning_fee", v.get("cleaning_fee", 5000.0) if isinstance(v, dict) else 5000.0))
-            booking_fee = float(getattr(v, "base_booking_fee", v.get("base_booking_fee", 2000.0) if isinstance(v, dict) else 2000.0))
-            rating = float(getattr(v, "rating", v.get("rating", 4.8) if isinstance(v, dict) else 4.8))
-            reviews = int(getattr(v, "reviews_count", v.get("reviews_count", 0) if isinstance(v, dict) else 0))
-            images = getattr(v, "images", v.get("images", []) if isinstance(v, dict) else []) or []
+            v_id = str(self._get_field(v, "id", ""))
+            v_name = str(self._get_field(v, "name", ""))
+            source = str(self._get_field(v, "source", "eventora_verified") or "eventora_verified")
+            bookable = bool(self._get_field(v, "bookable_directly", source == "eventora_verified"))
+            v_city = str(self._get_field(v, "city", "") or "")
+            v_addr = str(self._get_field(v, "address", "") or "")
+            v_desc = str(
+                self._get_field(v, "description", "")
+                or self._get_field(v, "short_description", "")
+                or ""
+            )
+            place_types = self._get_field(v, "place_types", []) or []
+            if place_types:
+                v_desc = f"{v_desc} {' '.join(place_types)}"
 
-            # Extract amenities list
+            raw_cap_min = self._get_field(v, "capacity_min", None)
+            raw_cap_max = self._get_field(v, "capacity_max", None)
+            raw_price_hr = self._get_field(v, "price_per_hour", None)
+            cleaning_fee = float(self._get_field(v, "cleaning_fee", 0.0) or 0.0)
+            booking_fee = float(self._get_field(v, "base_booking_fee", 0.0) or 0.0)
+
+            raw_rating = self._get_field(v, "rating", None)
+            raw_reviews = self._get_field(v, "reviews_count", None)
+            images = self._get_field(v, "images", []) or []
+            google_maps_uri = self._get_field(v, "google_maps_uri", None)
+
+            coords = self._get_field(v, "coordinates", None)
+            v_lat = getattr(coords, "lat", coords.get("lat") if isinstance(coords, dict) else None) if coords else None
+            v_lng = getattr(coords, "lng", coords.get("lng") if isinstance(coords, dict) else None) if coords else None
+
             amenity_names: List[str] = []
-            raw_amenities = getattr(v, "amenities", v.get("amenities", []) if isinstance(v, dict) else [])
-            for am in raw_amenities:
+            for am in (self._get_field(v, "amenities", []) or []):
                 if isinstance(am, str):
                     amenity_names.append(am)
                 elif hasattr(am, "name"):
@@ -295,36 +364,92 @@ class RankingService:
                 elif isinstance(am, dict) and "name" in am:
                     amenity_names.append(am["name"])
 
-            # 1. Deterministic Financials
-            estimated_cost = round((price_hr * duration) + cleaning_fee + booking_fee, 2)
+            unverified_fields: List[str] = []
 
-            # 2. Independent Sub-Scores (0.0 - 100.0)
-            budget_score = self.score_budget(estimated_cost, request.budget)
-            capacity_score = self.score_capacity(cap_min, cap_max, request.guest_count)
-            facilities_score, matched_fac, missing_fac = self.score_facilities(amenity_names, request.required_facilities)
-            location_score = self.score_location(v_city, v_addr, request.location)
-            avail_score, avail_status = self.score_availability(v_id, request.event_date, slots_by_venue.get(v_id))
+            # 1. Financials & Budget Score (only if hourly price is known)
+            if raw_price_hr is not None:
+                price_hr: Optional[float] = float(raw_price_hr)
+                estimated_cost: Optional[float] = round((price_hr * duration) + cleaning_fee + booking_fee, 2)
+                budget_score: Optional[float] = self.score_budget(estimated_cost, request.budget)
+            else:
+                price_hr = None
+                estimated_cost = None
+                budget_score = None
+                unverified_fields.append("pricing")
+
+            # 2. Capacity Score (only if max capacity is known)
+            if raw_cap_max is not None:
+                cap_min: Optional[int] = int(raw_cap_min) if raw_cap_min is not None else 1
+                cap_max: Optional[int] = int(raw_cap_max)
+                capacity_score: Optional[float] = self.score_capacity(cap_min, cap_max, request.guest_count)
+            else:
+                cap_min = None
+                cap_max = None
+                capacity_score = None
+                unverified_fields.append("capacity")
+
+            # 3. Facilities Score (do not fabricate if external place has no listed facility metadata)
+            is_external = source in ("google_places", "openstreetmap")
+            if is_external and not amenity_names and request.required_facilities:
+                facilities_score: Optional[float] = None
+                matched_fac, missing_fac = [], list(request.required_facilities)
+                unverified_fields.append("facilities")
+            elif is_external and not amenity_names:
+                facilities_score = None
+                matched_fac, missing_fac = [], []
+                unverified_fields.append("facilities")
+            else:
+                facilities_score, matched_fac, missing_fac = self.score_facilities(
+                    amenity_names, request.required_facilities
+                )
+
+            # 4. Location Score
+            location_score = self.score_location(
+                v_city, v_addr, request.location,
+                venue_lat=v_lat, venue_lng=v_lng,
+                target_lat=request.lat, target_lng=request.lng,
+            )
+
+            # 5. Availability Score (never fabricate for external listings)
+            if is_external:
+                avail_score: Optional[float] = None
+                avail_status = "NEEDS_CONFIRMATION"
+                unverified_fields.append("availability")
+            else:
+                avail_score, avail_status = self.score_availability(
+                    v_id, request.event_date, slots_by_venue.get(v_id)
+                )
+
+            # 6. Suitability Score
             suitability_score = self.score_suitability(
                 request.event_type, v_name, v_desc, amenity_names,
-                request.preferred_venue_type, request.indoor_outdoor
+                request.preferred_venue_type, request.indoor_outdoor,
             )
 
-            # 3. Combined Weighted Score
-            total_score = (
-                (weights.budget * budget_score) +
-                (weights.capacity * capacity_score) +
-                (weights.facilities * facilities_score) +
-                (weights.location * location_score) +
-                (weights.availability * avail_score) +
-                (weights.suitability * suitability_score)
-            )
+            # Combine ONLY verified dimensions transparently
+            weighted_pairs = [
+                (budget_score, weights.budget),
+                (capacity_score, weights.capacity),
+                (facilities_score, weights.facilities),
+                (location_score, weights.location),
+                (avail_score, weights.availability),
+                (suitability_score, weights.suitability),
+            ]
+            verified_pairs = [(s, w) for s, w in weighted_pairs if s is not None]
+            verified_weight_sum = sum(w for _, w in verified_pairs)
 
-            # Hard Constraint Gate: If venue cannot fit guests, cap total score significantly
+            if verified_weight_sum > 0:
+                total_score = sum(s * w for s, w in verified_pairs) / verified_weight_sum
+            else:
+                total_score = suitability_score
+
+            # Hard Constraint Gate: if verified capacity fails guest count, cap total score
             if capacity_score == 0.0:
                 total_score = min(total_score, 25.0)
 
             total_score = round(min(100.0, max(0.0, total_score)), 2)
             match_pct = int(round(total_score))
+            data_completeness = round(len(verified_pairs) / 6.0, 2)
 
             breakdown = ScoreBreakdown(
                 budget_score=budget_score,
@@ -338,34 +463,43 @@ class RankingService:
             why, missing = self.generate_explanations(
                 v_name, v_city, request.guest_count, cap_max,
                 estimated_cost, request.budget, matched_fac, missing_fac,
-                breakdown, request.event_type
+                breakdown, request.event_type, source=source,
+                unverified_fields=unverified_fields,
             )
 
             results.append(
                 RankedVenueResult(
                     venue_id=v_id,
                     venue_name=v_name,
-                    city=v_city,
-                    address=v_addr,
+                    source=source,
+                    bookable_directly=bookable,
+                    city=v_city or "India",
+                    address=v_addr or "Not available",
                     capacity_min=cap_min,
                     capacity_max=cap_max,
                     price_per_hour=price_hr,
                     total_score=total_score,
                     match_percentage=match_pct,
+                    data_completeness=data_completeness,
+                    unverified_fields=unverified_fields,
                     component_scores=breakdown,
                     why_recommended=why,
                     missing_requirements=missing,
                     estimated_total_cost=estimated_cost,
                     images=images,
                     amenities=amenity_names,
-                    rating=rating,
-                    reviews_count=reviews,
+                    rating=float(raw_rating) if raw_rating is not None else None,
+                    reviews_count=int(raw_reviews) if raw_reviews is not None else None,
+                    google_maps_uri=google_maps_uri,
                     availability_status=avail_status,
                 )
             )
 
-        # Sort descending by total recommendation score
-        results.sort(key=lambda r: (r.total_score, r.rating), reverse=True)
+        # Sort verified higher-completeness matches alongside total score and real rating
+        results.sort(
+            key=lambda r: (r.total_score, r.data_completeness, r.rating or 0.0),
+            reverse=True,
+        )
         return results[:request.top_n]
 
 

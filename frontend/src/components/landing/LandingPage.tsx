@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Venue } from '../../types/venue';
+import type { SelectedLocation } from '../../types/location';
 import type { EventCategory } from '../../theme/types';
 import { HeroSection } from './HeroSection';
 import { BrandNarrativeSection } from './BrandNarrativeSection';
@@ -13,7 +14,12 @@ import { TestimonialsSection } from './TestimonialsSection';
 import { FAQSection } from './FAQSection';
 
 interface LandingPageProps {
-  onExploreVenues: (filters?: { city?: string; category?: string; query?: string }) => void;
+  onExploreVenues: (filters?: {
+    city?: string;
+    locationDetail?: SelectedLocation;
+    category?: string;
+    query?: string;
+  }) => void;
   onOpenAIPlanner: (query?: string) => void;
   onSelectVenue: (venue: Venue) => void;
   onSelectCategory: (category: EventCategory) => void;

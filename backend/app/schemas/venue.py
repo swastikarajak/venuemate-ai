@@ -1,6 +1,7 @@
 from datetime import date, time
-from typing import List, Optional
+from typing import List, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field
+from app.schemas.location import Coordinates
 
 
 class AmenityRead(BaseModel):
@@ -71,4 +72,78 @@ class VenueFilterParams(BaseModel):
     amenities: Optional[List[str]] = None
     search_query: Optional[str] = None
     sort_by: Optional[str] = "rating_desc"  # rating_desc, price_asc, price_desc, capacity_desc
+
+
+class PlacePhoto(BaseModel):
+    name: str
+    proxy_url: str
+    width_px: Optional[int] = None
+    height_px: Optional[int] = None
+    author_attributions: List[str] = Field(default_factory=list)
+
+
+class UnifiedVenueResult(BaseModel):
+    id: str
+    place_id: Optional[str] = None
+    source: Literal["eventora_verified", "google_places", "openstreetmap"]
+    bookable_directly: bool = False
+    name: str
+    slug: Optional[str] = None
+    short_description: str = "Not available"
+    description: Optional[str] = None
+    address: str = "Not available"
+    city: str = "Not available"
+    state: str = ""
+    postal_code: Optional[str] = None
+    coordinates: Optional[Coordinates] = None
+    google_maps_uri: Optional[str] = None
+    website_uri: Optional[str] = None
+    phone_number: Optional[str] = None
+    primary_type_display: Optional[str] = None
+    place_types: List[str] = Field(default_factory=list)
+    capacity_min: Optional[int] = None
+    capacity_max: Optional[int] = None
+    capacity_status: str = "Needs confirmation"
+    price_per_hour: Optional[float] = None
+    pricing_status: str = "Needs confirmation"
+    availability_status: str = "Needs confirmation"
+    rating: Optional[float] = None
+    reviews_count: Optional[int] = None
+    images: List[str] = Field(default_factory=list)
+    photos: List[PlacePhoto] = Field(default_factory=list)
+    amenities: List[AmenityRead] = Field(default_factory=list)
+    facilities_status: str = "Needs confirmation"
+    rules: List[str] = Field(default_factory=list)
+    cancellation_policy: str = "Needs confirmation with venue"
+    opening_hours: List[str] = Field(default_factory=list)
+
+
+class VenueSearchRequest(BaseModel):
+    location: Optional[str] = Field(None, max_length=150, description="City, locality, or landmark")
+    lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    radius_meters: int = Field(default=15000, ge=500, le=50000)
+    event_type: Optional[str] = Field(None, max_length=64)
+    category: Optional[str] = Field(None, max_length=64)
+    keyword: Optional[str] = Field(None, max_length=150)
+    source: Literal["all", "eventora_verified", "google_places"] = "all"
+    limit: int = Field(default=12, ge=1, le=20)
+
+
+class VenueSearchResponse(BaseModel):
+    query: str
+    location: Optional[str] = None
+    source_filter: str = "all"
+    total: int = 0
+    verified_count: int = 0
+    google_places_count: int = 0
+    warning: Optional[str] = None
+    venues: List[UnifiedVenueResult] = Field(default_factory=list)
+
+
+class RealVenueDetail(UnifiedVenueResult):
+    slots: List[AvailabilitySlotRead] = Field(default_factory=list)
+    business_status: Optional[str] = None
+    attribution_required: bool = False
+    attribution_text: Optional[str] = None
 

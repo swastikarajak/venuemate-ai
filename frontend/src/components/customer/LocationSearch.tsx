@@ -1,84 +1,76 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { MapPin, X, Clock, ChevronDown, Check } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  MapPin,
+  X,
+  Clock,
+  ChevronDown,
+  Check,
+  Loader2,
+  AlertCircle,
+  RefreshCw,
+} from 'lucide-react';
+import { searchLocations, fetchLocationDetails, LocationApiError } from '../../api/locations';
+import type { LocationSuggestion, SelectedLocation } from '../../types/location';
 
-export interface LocationItem {
-  id: string;
-  name: string;
-  region: string;
-  state: string;
-  isPopular?: boolean;
-  type: 'city' | 'locality';
+const RECENT_LOCATIONS_KEY = 'eventora_recent_locations_v2';
+
+function createSessionToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `loc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
-
-export const INDIAN_LOCATIONS: LocationItem[] = [
-  // Madhya Pradesh Key Cities & Localities
-  { id: 'indore', name: 'Indore', region: 'Commercial Hub', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-  { id: 'indore-vijay-nagar', name: 'Vijay Nagar, Indore', region: 'Convention & IT Belt', state: 'Madhya Pradesh', isPopular: true, type: 'locality' },
-  { id: 'indore-bypass', name: 'Bypass Road, Indore', region: 'Luxury Wedding Resorts', state: 'Madhya Pradesh', type: 'locality' },
-  { id: 'bhopal', name: 'Bhopal', region: 'City of Lakes', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-  { id: 'bhopal-vip-road', name: 'VIP Road / Kohefiza, Bhopal', region: 'Lakefront Heritage', state: 'Madhya Pradesh', type: 'locality' },
-  { id: 'bhopal-arera-hills', name: 'Arera Hills, Bhopal', region: 'Government & Summit Centre', state: 'Madhya Pradesh', type: 'locality' },
-  { id: 'gwalior', name: 'Gwalior', region: 'Royal Heritage', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-  { id: 'gwalior-lashkar', name: 'Lashkar, Gwalior', region: 'Palace Precinct', state: 'Madhya Pradesh', type: 'locality' },
-  { id: 'jabalpur', name: 'Jabalpur', region: 'Cultural Capital', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-  { id: 'jabalpur-civil-lines', name: 'South Civil Lines, Jabalpur', region: 'Colonial Heritage & Conclaves', state: 'Madhya Pradesh', type: 'locality' },
-  { id: 'ujjain', name: 'Ujjain', region: 'Mahakal Cultural Corridor', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-  { id: 'sagar', name: 'Sagar', region: 'Bundelkhand Hub', state: 'Madhya Pradesh', type: 'city' },
-  { id: 'rewa', name: 'Rewa', region: 'Vindhya Region', state: 'Madhya Pradesh', type: 'city' },
-  { id: 'satna', name: 'Satna', region: 'Commercial Center', state: 'Madhya Pradesh', type: 'city' },
-  { id: 'chhindwara', name: 'Chhindwara', region: 'Satpura Valley', state: 'Madhya Pradesh', type: 'city' },
-  { id: 'khajuraho', name: 'Khajuraho', region: 'UNESCO World Heritage', state: 'Madhya Pradesh', isPopular: true, type: 'city' },
-
-  // Major Indian Metros & National Hubs
-  { id: 'delhi', name: 'New Delhi', region: 'National Capital', state: 'Delhi NCR', isPopular: true, type: 'city' },
-  { id: 'delhi-pragati-maidan', name: 'Pragati Maidan, New Delhi', region: 'Bharat Mandapam & IECC', state: 'Delhi NCR', isPopular: true, type: 'locality' },
-  { id: 'delhi-dwarka', name: 'Dwarka, New Delhi', region: 'Yashobhoomi IICC Complex', state: 'Delhi NCR', type: 'locality' },
-  { id: 'mumbai', name: 'Mumbai', region: 'Financial & Entertainment Capital', state: 'Maharashtra', isPopular: true, type: 'city' },
-  { id: 'mumbai-bkc', name: 'Bandra Kurla Complex (BKC), Mumbai', region: 'Jio World Convention District', state: 'Maharashtra', isPopular: true, type: 'locality' },
-  { id: 'bengaluru', name: 'Bengaluru', region: 'Silicon Valley of India', state: 'Karnataka', isPopular: true, type: 'city' },
-  { id: 'bengaluru-whitefield', name: 'Whitefield, Bengaluru', region: 'Tech Parks & Hackathons', state: 'Karnataka', type: 'locality' },
-  { id: 'jaipur', name: 'Jaipur', region: 'The Pink City', state: 'Rajasthan', isPopular: true, type: 'city' },
-  { id: 'hyderabad', name: 'Hyderabad', region: 'HITEC City & Pearl Heritage', state: 'Telangana', isPopular: true, type: 'city' },
-  { id: 'pune', name: 'Pune', region: 'Automotive & Oxford of the East', state: 'Maharashtra', type: 'city' },
-  { id: 'chennai', name: 'Chennai', region: 'Automotive & Cultural Gateway', state: 'Tamil Nadu', type: 'city' },
-  { id: 'kolkata', name: 'Kolkata', region: 'Cultural Capital of the East', state: 'West Bengal', type: 'city' },
-  { id: 'lucknow', name: 'Lucknow', region: 'City of Nawabs & Architecture', state: 'Uttar Pradesh', type: 'city' },
-  { id: 'ahmedabad', name: 'Ahmedabad', region: 'Textile & Trade Center', state: 'Gujarat', type: 'city' },
-  { id: 'chandigarh', name: 'Chandigarh', region: 'Planned City of Architecture', state: 'Punjab/Haryana', type: 'city' },
-  { id: 'goa', name: 'Goa', region: 'Coastal Destination Weddings', state: 'Goa', isPopular: true, type: 'city' },
-];
-
-const RECENT_LOCATIONS_KEY = 'eventora_recent_searches_v1';
 
 interface LocationSearchProps {
   selectedLocation?: string;
-  onSelectLocation: (locationName: string | undefined) => void;
+  selectedLocationDetail?: SelectedLocation;
+  onSelectLocation: (locationName: string | undefined, detail?: SelectedLocation) => void;
   placeholder?: string;
   className?: string;
+  compact?: boolean;
 }
 
 export const LocationSearch: React.FC<LocationSearchProps> = ({
   selectedLocation,
+  selectedLocationDetail,
   onSelectLocation,
-  placeholder = 'Search by city, locality, or venue...',
+  placeholder = 'Search any Indian city, locality, address, or landmark...',
   className = '',
+  compact = false,
 }) => {
-  const [query, setQuery] = useState(selectedLocation || '');
+  const [query, setQuery] = useState(selectedLocationDetail?.name || selectedLocation || '');
   const [isOpen, setIsOpen] = useState(false);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
+  const [locationSource, setLocationSource] = useState<string>('google_places');
+  const [recentLocations, setRecentLocations] = useState<SelectedLocation[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isResolvingPlace, setIsResolvingPlace] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [sessionToken, setSessionToken] = useState<string>(() => createSessionToken());
+
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const skipNextFetchRef = useRef(false);
 
-  // Sync external prop
+  // Sync external prop updates
   useEffect(() => {
-    setQuery(selectedLocation || '');
-  }, [selectedLocation]);
+    const nextText = selectedLocationDetail?.name || selectedLocation || '';
+    if (nextText !== query && !isOpen) {
+      skipNextFetchRef.current = true;
+      setQuery(nextText);
+    }
+  }, [selectedLocation, selectedLocationDetail, isOpen]);
 
-  // Load recent searches from localStorage
+  // Load recent structured selections from localStorage
   useEffect(() => {
     try {
       const stored = localStorage.getItem(RECENT_LOCATIONS_KEY);
       if (stored) {
-        setRecentSearches(JSON.parse(stored).slice(0, 5));
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          setRecentLocations(parsed.slice(0, 5));
+        }
       }
     } catch {
       // Ignore storage errors
@@ -96,54 +88,187 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter items matching query
-  const filteredLocations = query.trim()
-    ? INDIAN_LOCATIONS.filter(
-        (loc) =>
-          loc.name.toLowerCase().includes(query.toLowerCase()) ||
-          loc.state.toLowerCase().includes(query.toLowerCase()) ||
-          loc.region.toLowerCase().includes(query.toLowerCase())
-      )
-    : INDIAN_LOCATIONS;
-
-  const popularLocations = INDIAN_LOCATIONS.filter((l) => l.isPopular);
-
-  const handleSelect = (cityName: string) => {
-    setQuery(cityName);
-    onSelectLocation(cityName);
-    setIsOpen(false);
-
-    // Save to recents
+  const persistRecentLocation = (loc: SelectedLocation) => {
     try {
-      const updated = [cityName, ...recentSearches.filter((item) => item !== cityName)].slice(0, 5);
-      setRecentSearches(updated);
+      const updated = [loc, ...recentLocations.filter((item) => item.placeId !== loc.placeId)].slice(0, 5);
+      setRecentLocations(updated);
       localStorage.setItem(RECENT_LOCATIONS_KEY, JSON.stringify(updated));
     } catch {
-      // Ignore
+      // Ignore storage quota errors
     }
+  };
+
+  const runSearch = useCallback(
+    async (searchTerm: string) => {
+      const trimmed = searchTerm.trim();
+      if (trimmed.length < 2) {
+        setSuggestions([]);
+        setError(null);
+        setIsLoading(false);
+        return;
+      }
+
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setIsLoading(true);
+      setError(null);
+
+      try {
+        const res = await searchLocations(trimmed, {
+          sessionToken,
+          limit: 8,
+          signal: controller.signal,
+        });
+        setSuggestions(res.suggestions);
+        setLocationSource(res.source || 'google_places');
+        setActiveIndex(-1);
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        setSuggestions([]);
+        if (err instanceof LocationApiError && err.status === 429) {
+          setError('Location search rate limit reached. Please wait a few seconds and retry.');
+        } else {
+          setError(err?.message || 'Unable to fetch location suggestions.');
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [sessionToken]
+  );
+
+  // Debounced API autocomplete
+  useEffect(() => {
+    if (!isOpen) return;
+    if (skipNextFetchRef.current) {
+      skipNextFetchRef.current = false;
+      return;
+    }
+
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      runSearch(trimmed);
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [query, isOpen, runSearch]);
+
+  const handleSelectSuggestion = async (suggestion: LocationSuggestion) => {
+    setIsResolvingPlace(true);
+    setError(null);
+
+    try {
+      const detail = await fetchLocationDetails(suggestion.place_id, sessionToken);
+      const selected: SelectedLocation = {
+        placeId: detail.place_id,
+        name: detail.name || suggestion.name,
+        formattedAddress: detail.formatted_address || suggestion.formatted_address,
+        city: detail.city || suggestion.city || undefined,
+        state: detail.state || suggestion.state || undefined,
+        coordinates: detail.coordinates || suggestion.coordinates || undefined,
+      };
+      skipNextFetchRef.current = true;
+      setQuery(selected.name);
+      setIsOpen(false);
+      setSessionToken(createSessionToken());
+      persistRecentLocation(selected);
+      onSelectLocation(selected.city || selected.name, selected);
+    } catch {
+      // Fallback to suggestion metadata if details lookup fails transiently
+      const selected: SelectedLocation = {
+        placeId: suggestion.place_id,
+        name: suggestion.name,
+        formattedAddress: suggestion.formatted_address,
+        city: suggestion.city || undefined,
+        state: suggestion.state || undefined,
+        coordinates: suggestion.coordinates || undefined,
+      };
+      skipNextFetchRef.current = true;
+      setQuery(selected.name);
+      setIsOpen(false);
+      setSessionToken(createSessionToken());
+      persistRecentLocation(selected);
+      onSelectLocation(selected.city || selected.name, selected);
+    } finally {
+      setIsResolvingPlace(false);
+    }
+  };
+
+  const handleSelectRecent = (loc: SelectedLocation) => {
+    skipNextFetchRef.current = true;
+    setQuery(loc.name);
+    setIsOpen(false);
+    persistRecentLocation(loc);
+    onSelectLocation(loc.city || loc.name, loc);
   };
 
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (abortRef.current) abortRef.current.abort();
+    skipNextFetchRef.current = true;
     setQuery('');
-    onSelectLocation(undefined);
+    setSuggestions([]);
+    setError(null);
+    onSelectLocation(undefined, undefined);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isOpen) {
+      if (e.key === 'ArrowDown') setIsOpen(true);
+      return;
+    }
+    if (e.key === 'Escape') {
+      setIsOpen(false);
+      return;
+    }
+    if (suggestions.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Enter' && activeIndex >= 0 && suggestions[activeIndex]) {
+      e.preventDefault();
+      handleSelectSuggestion(suggestions[activeIndex]);
+    }
   };
 
   return (
     <div ref={dropdownRef} className={`relative ${className}`}>
-      {/* Input container */}
+      {/* Input Container */}
       <div
         style={{
           backgroundColor: 'var(--bg-input)',
           borderColor: isOpen ? 'var(--accent-primary)' : 'var(--border-primary)',
         }}
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border transition-all duration-200 cursor-text shadow-sm"
+        className={`flex items-center gap-2.5 px-3.5 ${compact ? 'py-2.5' : 'py-2.5'
+          } rounded-xl border transition-all duration-200 cursor-text shadow-sm`}
       >
-        <MapPin
-          style={{ color: 'var(--accent-primary)' }}
-          className="w-4 h-4 flex-shrink-0"
-        />
+        {isLoading || isResolvingPlace ? (
+          <Loader2
+            style={{ color: 'var(--accent-primary)' }}
+            className="w-4 h-4 flex-shrink-0 animate-spin"
+          />
+        ) : (
+          <MapPin
+            style={{ color: 'var(--accent-primary)' }}
+            className="w-4 h-4 flex-shrink-0"
+          />
+        )}
 
         <input
           type="text"
@@ -151,14 +276,17 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
           onChange={(e) => {
             setQuery(e.target.value);
             setIsOpen(true);
-            if (!e.target.value) {
-              onSelectLocation(undefined);
+            if (!e.target.value.trim()) {
+              onSelectLocation(undefined, undefined);
             }
           }}
           onFocus={() => setIsOpen(true)}
+          onKeyDown={handleKeyDown}
           placeholder={placeholder}
           style={{ color: 'var(--text-primary)' }}
           className="w-full bg-transparent text-sm placeholder:opacity-50 focus:outline-none"
+          aria-label="Search locations across India"
+          autoComplete="off"
         />
 
         {query ? (
@@ -179,6 +307,22 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
         )}
       </div>
 
+      {/* Selected Coordinates / Address Pill */}
+      {selectedLocationDetail && !isOpen && !compact && (
+        <div
+          style={{ color: 'var(--text-muted)' }}
+          className="mt-1 px-1 text-[11px] flex items-center justify-between gap-2 truncate"
+        >
+          <span className="truncate">{selectedLocationDetail.formattedAddress}</span>
+          {selectedLocationDetail.coordinates && (
+            <span className="flex-shrink-0 opacity-75">
+              {selectedLocationDetail.coordinates.lat.toFixed(3)},{' '}
+              {selectedLocationDetail.coordinates.lng.toFixed(3)}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Dropdown Menu */}
       {isOpen && (
         <div
@@ -187,113 +331,121 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
             borderColor: 'var(--border-primary)',
             boxShadow: 'var(--card-shadow)',
           }}
-          className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl border p-3 max-h-96 overflow-y-auto backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-150"
+          className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl border p-3 max-h-96 overflow-y-auto backdrop-blur-xl"
         >
-          {/* Recent Searches */}
-          {!query && recentSearches.length > 0 && (
+          {/* Recent Selections */}
+          {recentLocations.length > 0 && query.trim().length < 2 && (
             <div className="mb-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               <div
                 style={{ color: 'var(--text-muted)' }}
                 className="text-[11px] uppercase tracking-wider font-semibold mb-2 flex items-center gap-1.5 px-2"
               >
                 <Clock className="w-3 h-3" />
-                <span>Recent Searches</span>
+                <span>Recent Locations</span>
               </div>
-              <div className="flex flex-wrap gap-1.5 px-1">
-                {recentSearches.map((city) => (
+              <div className="space-y-1">
+                {recentLocations.map((loc) => (
                   <button
-                    key={city}
+                    key={loc.placeId}
                     type="button"
-                    onClick={() => handleSelect(city)}
+                    onClick={() => handleSelectRecent(loc)}
                     style={{
-                      backgroundColor: 'var(--bg-subtle)',
-                      borderColor: 'var(--border-primary)',
-                      color: 'var(--text-secondary)',
+                      backgroundColor:
+                        selectedLocationDetail?.placeId === loc.placeId
+                          ? 'var(--accent-subtle)'
+                          : 'transparent',
                     }}
-                    className="px-2.5 py-1 rounded-lg text-xs border hover:border-current transition-colors flex items-center gap-1 cursor-pointer"
+                    className="w-full text-left px-3 py-2 rounded-xl flex items-center justify-between hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                   >
-                    <span>{city}</span>
+                    <div className="min-w-0">
+                      <div style={{ color: 'var(--text-primary)' }} className="text-xs font-semibold truncate">
+                        {loc.name}
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }} className="text-[11px] truncate">
+                        {loc.formattedAddress}
+                      </div>
+                    </div>
+                    {selectedLocationDetail?.placeId === loc.placeId && (
+                      <Check style={{ color: 'var(--accent-primary)' }} className="w-3.5 h-3.5 flex-shrink-0" />
+                    )}
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Quick Popular Indian Cities */}
-          {!query && (
-            <div className="mb-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+          {/* Prompt State */}
+          {query.trim().length < 2 && !error && (
+            <div className="py-4 px-2 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              Type at least 2 characters to search Indian cities, localities, addresses, or landmarks.
+            </div>
+          )}
+
+          {/* Loading State */}
+          {isLoading && query.trim().length >= 2 && (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent-primary)' }} />
+              <span>Searching live locations...</span>
+            </div>
+          )}
+
+          {/* Error / Rate Limit State */}
+          {!isLoading && error && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-2">
+              <div className="flex items-start gap-2 text-amber-700 dark:text-amber-300">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => runSearch(query)}
+                style={{ color: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1.5 font-semibold hover:underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry search</span>
+              </button>
+            </div>
+          )}
+
+          {/* Empty Results State */}
+          {!isLoading && !error && query.trim().length >= 2 && suggestions.length === 0 && (
+            <div className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              No matching Indian locations found for &ldquo;{query.trim()}&rdquo;. Try a city, neighbourhood, or landmark name.
+            </div>
+          )}
+
+          {/* Live Google Places Suggestions */}
+          {!isLoading && !error && suggestions.length > 0 && (
+            <div className="space-y-1">
               <div
                 style={{ color: 'var(--text-muted)' }}
-                className="text-[11px] uppercase tracking-wider font-semibold mb-2 px-2"
+                className="text-[11px] uppercase tracking-wider font-semibold mb-1 px-2 flex items-center justify-between"
               >
-                Featured Indian Destinations
+                <span>Location Suggestions</span>
+                <span className="text-[10px] font-normal">
+                  {locationSource === 'openstreetmap' ? 'Powered by OpenStreetMap' : 'Powered by Google Places'}
+                </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 px-1">
-                {popularLocations.slice(0, 6).map((loc) => (
-                  <button
-                    key={loc.id}
-                    type="button"
-                    onClick={() => handleSelect(loc.name)}
-                    style={{
-                      backgroundColor: 'var(--bg-subtle)',
-                      borderColor: 'var(--border-primary)',
-                    }}
-                    className="p-2 rounded-xl border text-left hover:border-current transition-all cursor-pointer group"
-                  >
-                    <div
-                      style={{ color: 'var(--text-primary)' }}
-                      className="text-xs font-semibold group-hover:opacity-80 flex items-center justify-between"
-                    >
-                      <span>{loc.name}</span>
-                      {selectedLocation === loc.name && (
-                        <Check style={{ color: 'var(--accent-primary)' }} className="w-3 h-3" />
-                      )}
-                    </div>
-                    <div style={{ color: 'var(--text-muted)' }} className="text-[10px] truncate">
-                      {loc.region}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
-          {/* Filtered suggestions list */}
-          <div className="space-y-0.5">
-            <div
-              style={{ color: 'var(--text-muted)' }}
-              className="text-[11px] uppercase tracking-wider font-semibold mb-1 px-2 flex items-center justify-between"
-            >
-              <span>{query ? 'Matching Destinations' : 'All Cities & Localities'}</span>
-              <span className="text-[10px] font-normal">{filteredLocations.length} locations</span>
-            </div>
-
-            {filteredLocations.length === 0 ? (
-              <div className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                No verified Indian cities found matching "{query}".
-                <button
-                  type="button"
-                  onClick={() => handleSelect(query)}
-                  style={{ color: 'var(--accent-primary)' }}
-                  className="block mx-auto mt-2 font-medium hover:underline cursor-pointer"
-                >
-                  Search custom location "{query}"
-                </button>
-              </div>
-            ) : (
-              filteredLocations.map((loc) => {
-                const isSelected = selectedLocation === loc.name;
+              {suggestions.map((loc, idx) => {
+                const isSelected = selectedLocationDetail?.placeId === loc.place_id;
+                const isHighlighted = idx === activeIndex;
                 return (
                   <button
-                    key={loc.id}
+                    key={loc.place_id}
                     type="button"
-                    onClick={() => handleSelect(loc.name)}
+                    onClick={() => handleSelectSuggestion(loc)}
                     style={{
-                      backgroundColor: isSelected ? 'var(--accent-subtle)' : 'transparent',
+                      backgroundColor: isSelected
+                        ? 'var(--accent-subtle)'
+                        : isHighlighted
+                          ? 'var(--bg-subtle)'
+                          : 'transparent',
                     }}
                     className="w-full text-left px-3 py-2 rounded-xl flex items-center justify-between hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer group"
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div
                         style={{
                           backgroundColor: 'var(--bg-subtle)',
@@ -303,15 +455,15 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
                       >
                         <MapPin className="w-3.5 h-3.5" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div
                           style={{ color: 'var(--text-primary)' }}
-                          className="text-xs font-semibold leading-snug group-hover:opacity-80"
+                          className="text-xs font-semibold leading-snug truncate group-hover:opacity-80"
                         >
                           {loc.name}
                         </div>
-                        <div style={{ color: 'var(--text-muted)' }} className="text-[10px]">
-                          {loc.region} • {loc.state}
+                        <div style={{ color: 'var(--text-muted)' }} className="text-[11px] truncate">
+                          {loc.secondary_text || loc.formatted_address}
                         </div>
                       </div>
                     </div>
@@ -321,9 +473,9 @@ export const LocationSearch: React.FC<LocationSearchProps> = ({
                     )}
                   </button>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

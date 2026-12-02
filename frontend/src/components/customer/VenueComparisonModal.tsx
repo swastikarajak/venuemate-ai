@@ -47,15 +47,20 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
   ];
 
   const getSuitabilityText = (v: Venue) => {
+    const cap = v.capacity_max ?? 0;
     switch (activeCategory) {
       case 'wedding':
-        return v.capacity_max >= 500
+        return cap >= 500
           ? 'Exceptional for Grand Royal Weddings'
-          : 'Ideal for Intimate Mehendi & Haldi';
+          : cap > 0
+            ? 'Ideal for Intimate Mehendi & Haldi'
+            : 'Suitability needs confirmation';
       case 'hackathon':
-        return v.capacity_max >= 300
+        return cap >= 300
           ? 'Engineered for 24-hr Mega Hackathons'
-          : 'Ideal for Rapid Coding Sprints';
+          : cap > 0
+            ? 'Ideal for Rapid Coding Sprints'
+            : 'Tech specs need confirmation';
       case 'corporate':
         return 'Executive Plenary & Conclave Ready';
       case 'birthday':
@@ -63,7 +68,11 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
       case 'conference':
         return 'Multi-Track Summit & Keynote Pavilion';
       default:
-        return 'Verified Signature Event Space';
+        return v.source === 'google_places'
+          ? 'Google Places Listing'
+          : v.source === 'openstreetmap'
+            ? 'OpenStreetMap Listing'
+            : 'Verified Signature Event Space';
     }
   };
 
@@ -178,10 +187,19 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
                   <div className="pt-2 border-t flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
                     <div className="flex items-center gap-1 text-xs font-semibold">
                       <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                      <span style={{ color: 'var(--text-primary)' }}>{v.rating.toFixed(1)}</span>
+                      <span style={{ color: 'var(--text-primary)' }}>
+                        {v.rating != null ? v.rating.toFixed(1) : 'Not available'}
+                      </span>
                     </div>
                     <div style={{ color: 'var(--accent-primary)' }} className="text-sm font-bold">
-                      ₹{v.price_per_hour.toLocaleString('en-IN')}<span className="text-[10px] font-normal text-muted">/hr</span>
+                      {v.price_per_hour != null ? (
+                        <>
+                          ₹{v.price_per_hour.toLocaleString('en-IN')}
+                          <span className="text-[10px] font-normal text-muted">/hr</span>
+                        </>
+                      ) : (
+                        <span className="text-[11px] font-medium">Needs confirmation</span>
+                      )}
                     </div>
                   </div>
 
@@ -249,7 +267,9 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
                 </div>
                 {venues.map((v) => (
                   <div key={v.id} style={{ color: 'var(--text-secondary)' }} className="font-medium">
-                    {v.capacity_min} to {v.capacity_max} attendees
+                    {v.capacity_min != null && v.capacity_max != null
+                      ? `${v.capacity_min} to ${v.capacity_max} attendees`
+                      : 'Needs confirmation'}
                   </div>
                 ))}
               </div>
@@ -262,7 +282,18 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
                 </div>
                 {venues.map((v) => (
                   <div key={v.id} style={{ color: 'var(--text-primary)' }} className="font-bold text-sm">
-                    ₹{v.price_per_hour.toLocaleString('en-IN')} <span className="text-[11px] font-normal" style={{ color: 'var(--text-muted)' }}>/ hr</span>
+                    {v.price_per_hour != null ? (
+                      <>
+                        ₹{v.price_per_hour.toLocaleString('en-IN')}{' '}
+                        <span className="text-[11px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                          / hr
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                        Needs confirmation
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -287,6 +318,13 @@ export const VenueComparisonModal: React.FC<VenueComparisonModalProps> = ({
                     </div>
 
                     {venues.map((v) => {
+                      if ((v.source === 'google_places' || v.source === 'openstreetmap') && v.amenities.length === 0) {
+                        return (
+                          <div key={v.id} className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                            Needs confirmation
+                          </div>
+                        );
+                      }
                       const hasAmenity = v.amenities.some((a) => a.slug === fac.slug);
                       return (
                         <div key={v.id} className="flex items-center gap-1.5">

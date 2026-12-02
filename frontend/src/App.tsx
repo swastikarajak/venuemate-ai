@@ -152,6 +152,8 @@ export function App() {
               if (landingFilters) {
                 setExplorerFilters({
                   city: landingFilters.city,
+                  locationDetail: landingFilters.locationDetail,
+                  search_query: landingFilters.query || undefined,
                 });
               }
               setCurrentView('explore');

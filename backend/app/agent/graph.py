@@ -383,6 +383,8 @@ async def try_llm_synthesis(user_prompt: str, context: str) -> Optional[str]:
             model=settings.GEMINI_MODEL,
             google_api_key=api_key,
             temperature=0.3,
+            timeout=10,
+            max_retries=0,
         )
         sys_msg = (
             "You are Eventora AI Concierge, India's premier hospitality and event planning AI. "

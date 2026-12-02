@@ -150,8 +150,8 @@ export const FeaturedVenuesSection: React.FC<FeaturedVenuesSectionProps> = ({
                     {/* Rating Pill */}
                     <div className="absolute bottom-3 left-3 flex items-center gap-1 px-2.5 py-0.5 bg-amber-500/90 text-stone-950 font-bold rounded-full text-xs backdrop-blur-sm">
                       <Star className="w-3 h-3 fill-current" />
-                      <span>{venue.rating.toFixed(1)}</span>
-                      <span className="text-[10px] opacity-80">({venue.reviews_count})</span>
+                      <span>{venue.rating != null ? venue.rating.toFixed(1) : 'N/A'}</span>
+                      <span className="text-[10px] opacity-80">({venue.reviews_count ?? 0})</span>
                     </div>
                   </div>
 
@@ -175,7 +175,7 @@ export const FeaturedVenuesSection: React.FC<FeaturedVenuesSectionProps> = ({
                       <div className="mt-3 pt-2.5 border-t flex items-center justify-between text-xs" style={{ borderColor: 'var(--border-primary)', color: 'var(--text-muted)' }}>
                         <div className="flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5" />
-                          <span>{venue.capacity_min} - {venue.capacity_max} guests</span>
+                          <span>{venue.capacity_min != null && venue.capacity_max != null ? `${venue.capacity_min} - ${venue.capacity_max} guests` : 'Needs confirmation'}</span>
                         </div>
                         <div className="flex items-center gap-1">
                           <Sparkles className="w-3 h-3 text-[#87947C]" />
@@ -192,9 +192,11 @@ export const FeaturedVenuesSection: React.FC<FeaturedVenuesSectionProps> = ({
                         </div>
                         <div className="flex items-baseline gap-1">
                           <span style={{ color: 'var(--text-primary)' }} className="text-lg font-bold">
-                            ₹{venue.price_per_hour.toFixed(0)}
+                            {venue.price_per_hour != null ? `₹${venue.price_per_hour.toFixed(0)}` : 'Needs confirmation'}
                           </span>
-                          <span style={{ color: 'var(--text-muted)' }} className="text-xs">/hr</span>
+                          {venue.price_per_hour != null && (
+                            <span style={{ color: 'var(--text-muted)' }} className="text-xs">/hr</span>
+                          )}
                         </div>
                       </div>
 

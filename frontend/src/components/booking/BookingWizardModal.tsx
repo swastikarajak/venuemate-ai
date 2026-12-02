@@ -625,16 +625,16 @@ export const BookingWizardModal: React.FC<BookingWizardModalProps> = ({
 
                   <input
                     type="range"
-                    min={venue.capacity_min}
-                    max={venue.capacity_max}
+                    min={venue.capacity_min ?? 10}
+                    max={venue.capacity_max ?? 500}
                     step={10}
                     value={guestCount}
                     onChange={(e) => setGuestCount(Number(e.target.value))}
                     className="w-full accent-[#87947C] cursor-pointer"
                   />
                   <div style={{ color: 'var(--text-muted)' }} className="text-[10px] flex justify-between">
-                    <span>Min: {venue.capacity_min}</span>
-                    <span>Max: {venue.capacity_max}</span>
+                    <span>Min: {venue.capacity_min ?? 'N/A'}</span>
+                    <span>Max: {venue.capacity_max ?? 'N/A'}</span>
                   </div>
                 </div>
               </div>

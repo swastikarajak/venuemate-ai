@@ -5,6 +5,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import init_db_tables
 from app.api.v1.api import api_router
+from app.api.v1.endpoints import locations as locations_endpoint
+from app.api.v1.endpoints import venues as venues_endpoint
+from app.api.v1.endpoints import ai as ai_endpoint
+from app.api.v1.endpoints import recommendations as recommendations_endpoint
+from app.api.v1.endpoints import budget as budget_endpoint
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,6 +50,11 @@ app.add_middleware(
 
 # Register API routes
 app.include_router(api_router, prefix="/api/v1")
+app.include_router(locations_endpoint.router, prefix="/api/locations", tags=["Locations"])
+app.include_router(venues_endpoint.router, prefix="/api/venues", tags=["Venues"])
+app.include_router(ai_endpoint.router, prefix="/api/ai", tags=["Live AI Concierge"])
+app.include_router(recommendations_endpoint.router, prefix="/api/recommendations", tags=["Smart Recommendations"])
+app.include_router(budget_endpoint.router, prefix="/api/budget", tags=["Budget Optimizer"])
 
 
 @app.get("/", tags=["Root"])

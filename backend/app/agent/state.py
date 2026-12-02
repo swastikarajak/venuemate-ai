@@ -8,11 +8,17 @@ from pydantic import BaseModel, Field
 class EventRequirements(BaseModel):
     event_type: Optional[str] = None
     city: Optional[str] = None
+    locality: Optional[str] = None
+    coordinates: Optional[Dict[str, float]] = None
     guest_count: Optional[int] = None
     booking_date: Optional[str] = None  # YYYY-MM-DD
     start_time: Optional[str] = None    # HH:MM:SS
     end_time: Optional[str] = None      # HH:MM:SS
+    duration_hours: Optional[float] = None
     budget_max: Optional[float] = None
+    venue_preferences: List[str] = Field(default_factory=list)
+    facilities: List[str] = Field(default_factory=list)
+    vendor_requirements: List[str] = Field(default_factory=list)
     amenities: List[str] = Field(default_factory=list)
     vibe_keywords: List[str] = Field(default_factory=list)
     is_complete: bool = False

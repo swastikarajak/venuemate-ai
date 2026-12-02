@@ -31,7 +31,27 @@ class Settings(BaseSettings):
 
     # Gemini AI
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.0-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    AI_PROVIDER: str = "gemini"
+
+    # Google Places API (New) & OpenStreetMap Fallback
+    GOOGLE_PLACES_API_KEY: str = ""
+    GOOGLE_PLACES_REGION_CODE: str = "IN"
+    GOOGLE_PLACES_LANGUAGE_CODE: str = "en"
+    PLACES_TIMEOUT_SECONDS: float = 10.0
+    PLACES_CACHE_TTL_SECONDS: int = 300
+    ENABLE_OSM_FALLBACK: bool = True
+
+    # API Rate Limiting
+    RATE_LIMIT_REQUESTS_PER_MINUTE: int = 60
+
+    @field_validator("GEMINI_MODEL")
+    @classmethod
+    def upgrade_retired_gemini_model(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned or cleaned in ("gemini-2.0-flash", "models/gemini-2.0-flash"):
+            return "gemini-2.5-flash"
+        return cleaned
 
     @field_validator("CHROMA_PERSIST_DIR")
     @classmethod
@@ -44,7 +64,7 @@ class Settings(BaseSettings):
         return str(path)
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",

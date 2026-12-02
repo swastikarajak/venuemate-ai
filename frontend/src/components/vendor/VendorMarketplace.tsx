@@ -3,6 +3,8 @@ import type { Vendor, VendorCategory, RankedVendorResult } from '../../types/ven
 import { fetchVendors, fetchVendorCategories, recommendVendors } from '../../api/vendors';
 import { VendorCard } from './VendorCard';
 import { VendorDetailModal } from './VendorDetailModal';
+import { LocationSearch } from '../customer/LocationSearch';
+import type { SelectedLocation } from '../../types/location';
 import { useEventTheme } from '../../theme/ThemeContext';
 import {
   Sparkles,
@@ -35,6 +37,7 @@ export const VendorMarketplace: React.FC<VendorMarketplaceProps> = ({
   const [tailoredResults, setTailoredResults] = useState<RankedVendorResult[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedCity, setSelectedCity] = useState<string>('');
+  const [selectedLocationDetail, setSelectedLocationDetail] = useState<SelectedLocation | undefined>(undefined);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isTailoredMode, setIsTailoredMode] = useState<boolean>(true);
   const [eventType, setEventType] = useState<string>(activeCategory !== 'default' ? activeCategory : initialEventType);
@@ -225,25 +228,16 @@ export const VendorMarketplace: React.FC<VendorMarketplaceProps> = ({
           </div>
 
           <div className="sm:col-span-3">
-            <select
-              value={selectedCity}
-              onChange={(e) => setSelectedCity(e.target.value)}
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-primary)',
-                color: 'var(--text-primary)',
+            <LocationSearch
+              selectedLocation={selectedCity || undefined}
+              selectedLocationDetail={selectedLocationDetail}
+              onSelectLocation={(cityName, detail) => {
+                setSelectedCity(cityName || '');
+                setSelectedLocationDetail(detail);
               }}
-              className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm cursor-pointer focus:outline-none"
-            >
-              <option value="">All Indian Cities</option>
-              <option value="Indore">Indore, MP</option>
-              <option value="Bhopal">Bhopal, MP</option>
-              <option value="Gwalior">Gwalior, MP</option>
-              <option value="Mumbai">Mumbai, MH</option>
-              <option value="Delhi">New Delhi / NCR</option>
-              <option value="Bengaluru">Bengaluru, KA</option>
-              <option value="Jaipur">Jaipur, RJ</option>
-            </select>
+              placeholder="City or locality..."
+              compact
+            />
           </div>
 
           {isTailoredMode ? (

@@ -27,7 +27,10 @@ class RankingWeights(BaseModel):
 
 class VenueRecommendationRequest(BaseModel):
     event_type: str = Field(default="general", description="Event category: wedding, hackathon, corporate, birthday, etc.")
-    location: Optional[str] = Field(default=None, description="Target city or metro area in India")
+    location: Optional[str] = Field(default=None, description="Target city, locality, or metro area in India")
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    radius_meters: int = Field(default=15000, ge=500, le=50000)
     event_date: Optional[str] = Field(default=None, description="Date in YYYY-MM-DD format")
     duration_hours: float = Field(default=5.0, ge=1.0, le=24.0, description="Estimated duration in hours")
     guest_count: int = Field(default=50, ge=1, le=10000, description="Expected number of attendees")
@@ -38,38 +41,45 @@ class VenueRecommendationRequest(BaseModel):
     catering_required: Optional[bool] = Field(default=None, description="Whether in-house catering is requested")
     parking_required: Optional[bool] = Field(default=None, description="Whether parking is mandatory")
     accessibility_required: Optional[bool] = Field(default=None, description="Whether wheelchair accessibility is required")
+    include_google_places: bool = Field(default=False, description="Also evaluate live Google Places venues alongside Eventora DB")
+    include_ai_explanation: bool = Field(default=False, description="Optionally ask LLM to narrate deterministic top rankings")
     weights: Optional[RankingWeights] = Field(default=None, description="Optional custom weights")
     top_n: int = Field(default=10, ge=1, le=50, description="Number of top venues to return")
 
 
 class ScoreBreakdown(BaseModel):
-    budget_score: float = Field(..., ge=0.0, le=100.0)
-    capacity_score: float = Field(..., ge=0.0, le=100.0)
-    facilities_score: float = Field(..., ge=0.0, le=100.0)
-    location_score: float = Field(..., ge=0.0, le=100.0)
-    availability_score: float = Field(..., ge=0.0, le=100.0)
-    suitability_score: float = Field(..., ge=0.0, le=100.0)
+    budget_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    capacity_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    facilities_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    location_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    availability_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    suitability_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
 
 class RankedVenueResult(BaseModel):
     venue_id: str
     venue_name: str
+    source: str = "eventora_verified"
+    bookable_directly: bool = True
     city: str
     address: str
-    capacity_min: int
-    capacity_max: int
-    price_per_hour: float
-    total_score: float = Field(..., ge=0.0, le=100.0, description="Combined weighted score (0-100)")
+    capacity_min: Optional[int] = None
+    capacity_max: Optional[int] = None
+    price_per_hour: Optional[float] = None
+    total_score: float = Field(..., ge=0.0, le=100.0, description="Combined weighted score over verified criteria (0-100)")
     match_percentage: int = Field(..., ge=0, le=100, description="User-facing integer match percentage")
+    data_completeness: float = Field(default=1.0, ge=0.0, le=1.0, description="Fraction of scoring dimensions with verified data")
+    unverified_fields: List[str] = Field(default_factory=list)
     component_scores: ScoreBreakdown
     why_recommended: List[str] = Field(default_factory=list, description="Grounded positive reasons for recommendation")
-    missing_requirements: List[str] = Field(default_factory=list, description="Identified requirements gaps or trade-offs")
-    estimated_total_cost: float = Field(..., description="Estimated cost for specified duration in INR (₹)")
+    missing_requirements: List[str] = Field(default_factory=list, description="Identified requirements gaps or unverified data")
+    estimated_total_cost: Optional[float] = Field(default=None, description="Estimated cost for specified duration in INR (₹)")
     images: List[str] = Field(default_factory=list)
     amenities: List[str] = Field(default_factory=list)
-    rating: float
-    reviews_count: int
-    availability_status: str = Field(default="AVAILABLE", description="'AVAILABLE', 'LIMITED', 'UNKNOWN', or 'UNAVAILABLE'")
+    rating: Optional[float] = None
+    reviews_count: Optional[int] = None
+    google_maps_uri: Optional[str] = None
+    availability_status: str = Field(default="AVAILABLE", description="'AVAILABLE', 'LIMITED', 'NEEDS_CONFIRMATION', or 'UNAVAILABLE'")
 
 
 class VenueRecommendationResponse(BaseModel):
@@ -78,6 +88,25 @@ class VenueRecommendationResponse(BaseModel):
     guest_count: int
     budget: Optional[float]
     total_evaluated: int
+    ai_summary: Optional[str] = None
+    warning: Optional[str] = None
+    results: List[RankedVenueResult]
+
+
+class VenueCompareRequest(BaseModel):
+    venue_ids: List[str] = Field(..., min_length=1, max_length=3)
+    event_type: str = "corporate"
+    guest_count: int = Field(default=100, ge=1, le=10000)
+    budget: Optional[float] = Field(default=None, ge=0.0)
+    location: Optional[str] = None
+    required_facilities: List[str] = Field(default_factory=list)
+    duration_hours: float = Field(default=5.0, ge=1.0, le=24.0)
+
+
+class VenueCompareResponse(BaseModel):
+    event_type: str
+    guest_count: int
+    compared_count: int
     results: List[RankedVenueResult]
 
 

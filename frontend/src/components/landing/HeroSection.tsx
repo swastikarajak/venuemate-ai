@@ -1,25 +1,19 @@
 import React, { useState } from 'react';
 import { MapPin, Calendar, Users, Sparkles, Search, ArrowRight, Bot } from 'lucide-react';
 import type { EventCategory } from '../../theme/types';
+import type { SelectedLocation } from '../../types/location';
+import { LocationSearch } from '../customer/LocationSearch';
 
 interface HeroSectionProps {
-  onExploreVenues: (filters?: { city?: string; category?: string; query?: string }) => void;
+  onExploreVenues: (filters?: {
+    city?: string;
+    locationDetail?: SelectedLocation;
+    category?: string;
+    query?: string;
+  }) => void;
   onOpenAIPlanner: (initialQuery?: string) => void;
   onSelectCategory: (category: EventCategory) => void;
 }
-
-const POPULAR_INDIAN_CITIES = [
-  'Indore',
-  'Bhopal',
-  'Gwalior',
-  'Jabalpur',
-  'Delhi NCR',
-  'Mumbai',
-  'Bengaluru',
-  'Hyderabad',
-  'Jaipur',
-  'Pune',
-];
 
 const EVENT_TYPES = [
   { id: 'wedding' as EventCategory, label: 'Weddings & Nuptials' },
@@ -36,7 +30,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onOpenAIPlanner,
   onSelectCategory,
 }) => {
-  const [selectedCity, setSelectedCity] = useState('Indore');
+  const [selectedCity, setSelectedCity] = useState<string | undefined>(undefined);
+  const [selectedLocationDetail, setSelectedLocationDetail] = useState<SelectedLocation | undefined>(undefined);
   const [selectedEventType, setSelectedEventType] = useState<EventCategory>('wedding');
   const [guestCount, setGuestCount] = useState('100');
   const [naturalQuery, setNaturalQuery] = useState('');
@@ -46,6 +41,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     onSelectCategory(selectedEventType);
     onExploreVenues({
       city: selectedCity,
+      locationDetail: selectedLocationDetail,
       category: selectedEventType,
       query: naturalQuery,
     });
@@ -53,9 +49,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
   const handlePlanWithAI = () => {
     onSelectCategory(selectedEventType);
+    const locationLabel = selectedLocationDetail?.formattedAddress || selectedCity || 'India';
     const query = naturalQuery.trim()
       ? naturalQuery
-      : `I need a venue for a ${selectedEventType} event in ${selectedCity} for around ${guestCount} guests.`;
+      : `I need a venue for a ${selectedEventType} event in ${locationLabel} for around ${guestCount} guests.`;
     onOpenAIPlanner(query);
   };
 
@@ -116,7 +113,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <form onSubmit={handleSearch} className="space-y-4">
             {/* Top 4 Fields Row */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {/* City Selection */}
+              {/* City / Real Location Selection */}
               <div className="space-y-1.5">
                 <label
                   style={{ color: 'var(--text-secondary)' }}
@@ -125,22 +122,16 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   <MapPin className="w-3.5 h-3.5 text-[#87947C]" />
                   City / Location
                 </label>
-                <select
-                  value={selectedCity}
-                  onChange={(e) => setSelectedCity(e.target.value)}
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    color: 'var(--text-primary)',
-                    borderColor: 'var(--border-primary)',
+                <LocationSearch
+                  selectedLocation={selectedCity}
+                  selectedLocationDetail={selectedLocationDetail}
+                  onSelectLocation={(name, detail) => {
+                    setSelectedCity(name);
+                    setSelectedLocationDetail(detail);
                   }}
-                  className="w-full px-3.5 py-3 rounded-xl border text-sm lg:text-base font-medium focus:outline-none cursor-pointer"
-                >
-                  {POPULAR_INDIAN_CITIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="City, locality, or landmark..."
+                  compact
+                />
               </div>
 
               {/* Event Type / Category */}

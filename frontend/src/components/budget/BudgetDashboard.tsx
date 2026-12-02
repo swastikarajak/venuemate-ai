@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { BudgetOptimizationRequest, BudgetOptimizationResponse, BudgetScenarioPlan } from '../../types/budget';
+import type { SelectedLocation } from '../../types/location';
 import { optimizeBudget, saveBudgetScenario } from '../../api/budget';
 import { useEventTheme } from '../../theme/ThemeContext';
 import { BudgetScenarioModal } from './BudgetScenarioModal';
+import { LocationSearch } from '../customer/LocationSearch';
 import {
   Sparkles,
   PieChart,
@@ -38,6 +40,8 @@ export const BudgetDashboard: React.FC<BudgetDashboardProps> = ({
 
   // Control State
   const [eventType, setEventType] = useState<string>(activeCategory !== 'default' ? activeCategory : initialEventType);
+  const [locationCity, setLocationCity] = useState<string | undefined>(undefined);
+  const [locationDetail, setLocationDetail] = useState<SelectedLocation | undefined>(undefined);
   const [totalBudget, setTotalBudget] = useState<number>(initialBudget);
   const [guestCount, setGuestCount] = useState<number>(initialGuestCount);
   const [durationHours, setDurationHours] = useState<number>(6);
@@ -66,6 +70,7 @@ export const BudgetDashboard: React.FC<BudgetDashboardProps> = ({
     try {
       const req: BudgetOptimizationRequest = {
         event_type: eventType,
+        location: locationCity || undefined,
         total_budget: totalBudget,
         guest_count: guestCount,
         duration_hours: durationHours,
@@ -83,7 +88,7 @@ export const BudgetDashboard: React.FC<BudgetDashboardProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [eventType, totalBudget, guestCount, durationHours, cateringTier, decorTier, equipmentTier, selectedPlanId]);
+  }, [eventType, locationCity, totalBudget, guestCount, durationHours, cateringTier, decorTier, equipmentTier, selectedPlanId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -214,6 +219,23 @@ export const BudgetDashboard: React.FC<BudgetDashboardProps> = ({
               <option value="exhibition">Exhibition & Product Launch</option>
               <option value="cultural">Social & Cultural Heritage Gathering</option>
             </select>
+          </div>
+
+          {/* Event Location */}
+          <div className="space-y-1.5">
+            <label style={{ color: 'var(--text-secondary)' }} className="text-xs font-semibold uppercase tracking-wider">
+              Event Location
+            </label>
+            <LocationSearch
+              selectedLocation={locationCity}
+              selectedLocationDetail={locationDetail}
+              onSelectLocation={(cityName, detail) => {
+                setLocationCity(cityName);
+                setLocationDetail(detail);
+              }}
+              placeholder="City, locality, or landmark..."
+              compact
+            />
           </div>
 
           {/* Total Budget in INR */}

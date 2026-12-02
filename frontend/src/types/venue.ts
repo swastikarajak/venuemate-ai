@@ -1,3 +1,15 @@
+import type { Coordinates, SelectedLocation } from './location';
+
+export type VenueSource = 'eventora_verified' | 'google_places' | 'openstreetmap';
+
+export interface PlacePhoto {
+  name: string;
+  proxy_url: string;
+  width_px?: number | null;
+  height_px?: number | null;
+  author_attributions: string[];
+}
+
 export interface Amenity {
   id: string;
   name: string;
@@ -8,17 +20,36 @@ export interface Amenity {
 
 export interface Venue {
   id: string;
+  place_id?: string | null;
+  source?: VenueSource;
+  bookable_directly?: boolean;
   name: string;
   slug: string;
   short_description: string;
+  description?: string | null;
+  address?: string | null;
   city: string;
   state: string;
-  capacity_min: number;
-  capacity_max: number;
-  price_per_hour: number;
-  rating: number;
-  reviews_count: number;
+  coordinates?: Coordinates | null;
+  google_maps_uri?: string | null;
+  website_uri?: string | null;
+  phone_number?: string | null;
+  primary_type_display?: string | null;
+  place_types?: string[];
+  capacity_min: number | null;
+  capacity_max: number | null;
+  capacity_status?: string;
+  price_per_hour: number | null;
+  pricing_status?: string;
+  availability_status?: string;
+  facilities_status?: string;
+  rating: number | null;
+  reviews_count: number | null;
   images: string[];
+  photos?: PlacePhoto[];
+  opening_hours?: string[];
+  rules?: string[];
+  cancellation_policy?: string;
   is_active: boolean;
   amenities: Amenity[];
 }
@@ -46,12 +77,34 @@ export interface AvailabilitySlot {
 
 export interface VenueFilterParams {
   city?: string;
+  locationDetail?: SelectedLocation;
   capacity_min?: number;
   capacity_max?: number;
   max_price_per_hour?: number;
   amenity_slugs?: string[];
   search_query?: string;
+  category?: string;
+  radius_meters?: number;
+  source?: 'all' | 'eventora_verified' | 'google_places';
   sort_by?: 'rating_desc' | 'price_asc' | 'price_desc' | 'capacity_desc';
+}
+
+export interface UnifiedVenueSearchResponse {
+  query: string;
+  location?: string | null;
+  source_filter: string;
+  total: number;
+  verified_count: number;
+  google_places_count: number;
+  warning?: string | null;
+  venues: Venue[];
+}
+
+export interface RealVenueDetailResponse extends Venue {
+  slots: AvailabilitySlot[];
+  business_status?: string | null;
+  attribution_required: boolean;
+  attribution_text?: string | null;
 }
 
 export interface SemanticVenueMatch {
@@ -67,38 +120,46 @@ export interface SemanticSearchResponse {
 }
 
 export interface ScoreBreakdown {
-  budget_score: number;
-  capacity_score: number;
-  facilities_score: number;
-  location_score: number;
-  availability_score: number;
-  suitability_score: number;
+  budget_score: number | null;
+  capacity_score: number | null;
+  facilities_score: number | null;
+  location_score: number | null;
+  availability_score: number | null;
+  suitability_score: number | null;
 }
 
 export interface RankedVenueResult {
   venue_id: string;
   venue_name: string;
+  source?: VenueSource;
+  bookable_directly?: boolean;
   city: string;
   address: string;
-  capacity_min: number;
-  capacity_max: number;
-  price_per_hour: number;
+  capacity_min: number | null;
+  capacity_max: number | null;
+  price_per_hour: number | null;
   total_score: number;
   match_percentage: number;
+  data_completeness?: number;
+  unverified_fields?: string[];
   component_scores: ScoreBreakdown;
   why_recommended: string[];
   missing_requirements: string[];
-  estimated_total_cost: number;
+  estimated_total_cost: number | null;
   images: string[];
   amenities: string[];
-  rating: number;
-  reviews_count: number;
+  rating: number | null;
+  reviews_count: number | null;
+  google_maps_uri?: string | null;
   availability_status: string;
 }
 
 export interface VenueRecommendationRequest {
   event_type?: string;
   location?: string;
+  lat?: number;
+  lng?: number;
+  radius_meters?: number;
   event_date?: string;
   duration_hours?: number;
   guest_count?: number;
@@ -106,6 +167,8 @@ export interface VenueRecommendationRequest {
   required_facilities?: string[];
   preferred_venue_type?: string;
   indoor_outdoor?: string;
+  include_google_places?: boolean;
+  include_ai_explanation?: boolean;
   top_n?: number;
 }
 
@@ -115,6 +178,8 @@ export interface VenueRecommendationResponse {
   guest_count: number;
   budget?: number;
   total_evaluated: number;
+  ai_summary?: string | null;
+  warning?: string | null;
   results: RankedVenueResult[];
 }
 

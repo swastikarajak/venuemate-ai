@@ -1,6 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
-import type { ChatMessage, CandidateVenueSummary } from '../../types/agent';
-import { sendChatMessage, resumeChatWithApproval } from '../../api/chat';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import type {
+  ChatMessage,
+  CandidateVenueSummary,
+  ConversationThreadSummary,
+  ToolEventSummary,
+} from '../../types/agent';
+import {
+  sendChatMessage,
+  resumeChatWithApproval,
+  sendAIChatStream,
+  fetchConversations,
+  fetchConversationDetail,
+  deleteConversation,
+} from '../../api/chat';
 import { ReasoningBadge } from './ReasoningBadge';
 import { ChatVenueCard } from './ChatVenueCard';
 import { HumanApprovalCard } from './HumanApprovalCard';
@@ -24,6 +36,10 @@ import {
   TrendingDown,
   Calculator,
   Store,
+  Wrench,
+  CheckCircle2,
+  Loader2,
+  X,
 } from 'lucide-react';
 
 interface ChatInterfaceProps {
@@ -34,85 +50,75 @@ interface ChatInterfaceProps {
 const INDIAN_QUICK_PROMPTS = [
   {
     category: 'hackathon' as EventCategory,
-    label: 'Hackathon in Gwalior',
+    label: 'Hackathon in Indore',
     icon: Cpu,
     prompt:
-      'I need to organize a hackathon in Gwalior for 150 students. My budget is ₹80,000 and I need gigabit Wi-Fi, food, parking and projectors.',
+      'I need to organize a 24-hour tech hackathon in Indore for 150 students. My budget is ₹1,20,000 and I need gigabit Wi-Fi, catering, and projectors.',
   },
   {
     category: 'wedding' as EventCategory,
-    label: 'Royal Wedding in Bhopal/Indore',
+    label: 'Wedding Budget & Venues',
     icon: Heart,
     prompt:
-      'Looking for a royal heritage palace or ballroom in Bhopal or Indore for a 500-guest destination wedding reception with mandap and royal lawns.',
+      'Plan a 250-guest wedding in Bhopal with a ₹5,00,000 budget. Recommend venues, budget allocation, and verified caterers.',
   },
   {
     category: 'corporate' as EventCategory,
-    label: 'AI Summit in New Delhi',
+    label: 'Corporate Summit in Delhi',
     icon: Briefcase,
     prompt:
-      'Plan an executive AI leadership summit in New Delhi for 200 delegates with plenary AV, hybrid livestreaming, and executive luncheon.',
+      'Search conference venues and hotels in New Delhi for a 200-delegate corporate summit and generate an event blueprint.',
   },
   {
     category: 'birthday' as EventCategory,
-    label: 'Celebration in Jabalpur',
+    label: 'Outdoor Event Advice',
     icon: PartyPopper,
     prompt:
-      'Find an elegant celebration lawn in Jabalpur for an 80-guest milestone birthday banquet with live music setup.',
+      'What are the most important things to plan for an outdoor winter evening celebration in India for 100 guests?',
   },
 ];
 
-interface SavedThread {
-  id: string;
-  title: string;
-  timestamp: string;
-  category?: EventCategory;
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  sender: 'agent',
+  content:
+    'Namaste! Welcome to **Eventora AI Concierge**.\n\nI am connected to our live **Gemini + LangGraph Tool-Calling Engine**, Google Places venue discovery, deterministic INR budget optimizer, and Indian vendor marketplace.\n\nAsk me real-world event planning questions, compare venues, optimize a budget, or find hotels and banquet halls anywhere in India.',
+  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+};
+
+function isExplicitHitlBookingCommand(text: string): boolean {
+  const tl = text.toLowerCase();
+  const hasBookVerb = /\b(book|reserve|confirm reservation|draft booking)\b/.test(tl);
+  const hasTimeWindow = /\b\d{1,2}:\d{2}\s*(?:to|-|until)\s*\d{1,2}:\d{2}\b/.test(tl);
+  const hasDate = /\b\d{4}-\d{2}-\d{2}\b/.test(tl);
+  return hasBookVerb && hasTimeWindow && hasDate;
 }
 
 export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   initialQuery,
   onClearInitialQuery,
 }) => {
-  const { theme, setCategory } = useEventTheme();
+  const { theme, setCategory, activeCategory } = useEventTheme();
 
   const [threadId, setThreadId] = useState<string>(
     () => `thread_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
   );
+  const [threads, setThreads] = useState<ConversationThreadSummary[]>([]);
+  const [isLoadingThreads, setIsLoadingThreads] = useState<boolean>(false);
+  const [eventSpecs, setEventSpecs] = useState<Record<string, any>>({});
 
-  const [savedThreads] = useState<SavedThread[]>([
-    {
-      id: 'thread_welcome',
-      title: 'Gwalior Hackathon Planning',
-      timestamp: 'Today',
-      category: 'hackathon',
-    },
-    {
-      id: 'thread_bhopal_wedding',
-      title: 'Bhopal Heritage Palace Wedding',
-      timestamp: 'Yesterday',
-      category: 'wedding',
-    },
-  ]);
-
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      sender: 'agent',
-      content:
-        'Namaste! Welcome to **Eventora AI Concierge**.\n\nI am your autonomous multi-agent planning partner. Tell me about your upcoming gathering — whether a **regal destination wedding**, **24-hour tech hackathon**, **corporate leadership summit**, or **joyous milestone celebration** across India.\n\nI can verify real-time availability, calculate exact deterministic quotations, and prepare reservation proposals with human approval.',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
-
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [inputText, setInputText] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [reasoningStatus, setReasoningStatus] = useState<
     'thinking' | 'searching' | 'quoting' | 'approval_required' | 'confirmed' | 'idle'
   >('idle');
   const [reasoningLabel, setReasoningLabel] = useState<string | undefined>(undefined);
+  const [liveToolEvents, setLiveToolEvents] = useState<ToolEventSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -120,9 +126,24 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, reasoningStatus]);
+  }, [messages, reasoningStatus, liveToolEvents]);
 
-  // Handle external query pre-fill
+  const loadThreads = useCallback(async () => {
+    setIsLoadingThreads(true);
+    try {
+      const list = await fetchConversations();
+      setThreads(list);
+    } catch {
+      // Non-blocking if backend offline
+    } finally {
+      setIsLoadingThreads(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadThreads();
+  }, [loadThreads]);
+
   useEffect(() => {
     if (initialQuery) {
       setInputText(initialQuery);
@@ -132,21 +153,73 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     }
   }, [initialQuery, onClearInitialQuery]);
 
-  // Reset / New Conversation
   const handleNewConversation = () => {
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+    }
     const newId = `thread_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     setThreadId(newId);
+    setEventSpecs({});
+    setLiveToolEvents([]);
     setMessages([
       {
-        id: 'welcome_new',
-        sender: 'agent',
-        content:
-          'Started a fresh planning session. How can I assist you in discovering extraordinary event spaces today?',
+        ...WELCOME_MESSAGE,
+        id: `welcome_${Date.now()}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
     setError(null);
     setReasoningStatus('idle');
+    setIsProcessing(false);
+  };
+
+  const handleLoadThread = async (selectedThreadId: string) => {
+    if (isProcessing) return;
+    setError(null);
+    try {
+      const detail = await fetchConversationDetail(selectedThreadId);
+      setThreadId(detail.id);
+      setEventSpecs(detail.event_specs || {});
+      setLiveToolEvents([]);
+
+      if (detail.messages.length === 0) {
+        setMessages([WELCOME_MESSAGE]);
+      } else {
+        const mapped: ChatMessage[] = detail.messages.map((m) => {
+          const meta = m.metadata_json || {};
+          return {
+            id: m.id,
+            sender: m.role === 'user' ? 'user' : 'agent',
+            content: m.content,
+            timestamp: new Date(m.created_at).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            candidateVenues: meta.candidate_venues || undefined,
+            budgetScenarios: meta.budget_scenarios || undefined,
+            recommendedVendors: meta.recommended_vendors || undefined,
+            activeQuote: meta.active_quote || undefined,
+            toolEvents: meta.tool_events || undefined,
+          };
+        });
+        setMessages(mapped);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to load conversation history.');
+    }
+  };
+
+  const handleDeleteThread = async (e: React.MouseEvent, targetId: string) => {
+    e.stopPropagation();
+    try {
+      await deleteConversation(targetId);
+      setThreads((prev) => prev.filter((t) => t.id !== targetId));
+      if (targetId === threadId) {
+        handleNewConversation();
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete conversation.');
+    }
   };
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -155,8 +228,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
     setInputText('');
     setError(null);
+    setLiveToolEvents([]);
 
-    // Auto-detect event theme from text
     const textLower = text.toLowerCase();
     if (textLower.includes('hackathon') || textLower.includes('coding') || textLower.includes('tech')) {
       setCategory('hackathon');
@@ -168,7 +241,6 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
       setCategory('birthday');
     }
 
-    // 1. Add User Message
     const userMsg: ChatMessage = {
       id: `usr_${Date.now()}`,
       sender: 'user',
@@ -176,50 +248,140 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
     setMessages((prev) => [...prev, userMsg]);
-
-    // 2. Set dynamic reasoning state
     setIsProcessing(true);
+
+    // Preserve explicit HITL booking reservation workflow when exact booking slot/date/hours requested
+    if (isExplicitHitlBookingCommand(text)) {
+      setReasoningStatus('quoting');
+      setReasoningLabel('Preparing Deterministic Quote & Human Approval Draft...');
+      try {
+        const response = await sendChatMessage({
+          message: text,
+          thread_id: threadId,
+        });
+        setReasoningStatus(response.approval_required ? 'approval_required' : 'idle');
+        setReasoningLabel(
+          response.approval_required ? 'Human Verification Required for Database Lock' : undefined
+        );
+        const agentMsg: ChatMessage = {
+          id: `agent_${Date.now()}`,
+          sender: 'agent',
+          content: response.reply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          candidateVenues: response.candidate_venues,
+          approvalRequired: response.approval_required,
+          draftBooking: response.draft_booking || undefined,
+          activeQuote: response.active_quote || undefined,
+          budgetScenarios: (response.budget_scenarios as any) || undefined,
+          recommendedVendors: (response.recommended_vendors as any) || undefined,
+        };
+        setMessages((prev) => [...prev, agentMsg]);
+      } catch (err: any) {
+        setError(err.message || 'Booking draft preparation failed.');
+        setReasoningStatus('idle');
+      } finally {
+        setIsProcessing(false);
+      }
+      return;
+    }
+
+    // Live LangGraph Tool-Calling SSE Stream
+    const streamMsgId = `agent_stream_${Date.now()}`;
     setReasoningStatus('thinking');
-    setReasoningLabel('Eventora LangGraph Multi-Agent Orchestration...');
+    setReasoningLabel('Connecting to Live AI Concierge...');
+
+    const placeholderMsg: ChatMessage = {
+      id: streamMsgId,
+      sender: 'agent',
+      content: '',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      isStreaming: true,
+    };
+    setMessages((prev) => [...prev, placeholderMsg]);
+
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     try {
-      const response = await sendChatMessage({
-        message: text,
-        thread_id: threadId,
-      });
-
-      setReasoningStatus('idle');
-      setReasoningLabel(undefined);
-
-      // 3. Add Agent Message
-      const agentMsg: ChatMessage = {
-        id: `agent_${Date.now()}`,
-        sender: 'agent',
-        content: response.reply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        candidateVenues: response.candidate_venues,
-        approvalRequired: response.approval_required,
-        draftBooking: response.draft_booking || undefined,
-        activeQuote: response.active_quote || undefined,
-        budgetScenarios: (response.budget_scenarios as any) || undefined,
-        recommendedVendors: (response.recommended_vendors as any) || undefined,
-      };
-
-      setMessages((prev) => [...prev, agentMsg]);
-
-      if (response.approval_required) {
-        setReasoningStatus('approval_required');
-        setReasoningLabel('Human Verification Required for Database Lock');
-      }
+      await sendAIChatStream(
+        {
+          message: text,
+          thread_id: threadId,
+          event_type: activeCategory !== 'default' ? activeCategory : undefined,
+        },
+        {
+          signal: controller.signal,
+          onStatus: (st) => {
+            setReasoningStatus('thinking');
+            setReasoningLabel(`LangGraph Orchestrator (${st.provider || 'Gemini'}) active...`);
+          },
+          onToolEvent: (ev) => {
+            setReasoningStatus('searching');
+            setReasoningLabel(
+              ev.status === 'started'
+                ? `Executing tool: ${ev.tool_name}...`
+                : `Tool ${ev.tool_name}: ${ev.summary || ev.status}`
+            );
+            setLiveToolEvents((prev) => {
+              const existingIdx = prev.findIndex(
+                (item) => item.tool_name === ev.tool_name && item.status === 'started'
+              );
+              if (ev.status !== 'started' && existingIdx >= 0) {
+                const next = [...prev];
+                next[existingIdx] = ev;
+                return next;
+              }
+              return [...prev, ev];
+            });
+          },
+          onDelta: (deltaText) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId ? { ...m, content: m.content + deltaText } : m
+              )
+            );
+          },
+          onDone: (finalPayload) => {
+            setEventSpecs(finalPayload.event_specs || {});
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId
+                  ? {
+                    ...m,
+                    content: finalPayload.reply,
+                    isStreaming: false,
+                    candidateVenues: finalPayload.candidate_venues,
+                    budgetScenarios: (finalPayload.budget_scenarios as any) || undefined,
+                    recommendedVendors: (finalPayload.recommended_vendors as any) || undefined,
+                    activeQuote: finalPayload.active_quote || undefined,
+                    toolEvents: finalPayload.tool_events,
+                    clarificationQuestions: finalPayload.clarification_questions,
+                  }
+                  : m
+              )
+            );
+            setReasoningStatus('idle');
+            setReasoningLabel(undefined);
+            loadThreads();
+          },
+          onError: (errMsg) => {
+            setError(errMsg);
+            setMessages((prev) => prev.filter((m) => m.id !== streamMsgId || m.content.length > 0));
+            setReasoningStatus('idle');
+          },
+        }
+      );
     } catch (err: any) {
-      setError(err.message || 'AI Concierge encountered an error communicating with agent backend');
+      if (err?.name !== 'AbortError') {
+        setError(err.message || 'AI Concierge encountered an error communicating with backend');
+        setMessages((prev) => prev.filter((m) => m.id !== streamMsgId || m.content.length > 0));
+      }
       setReasoningStatus('idle');
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // Resume Chat after Human Approval or Rejection
   const handleApprovalResume = async (approved: boolean, feedback: string) => {
     setIsProcessing(true);
     setReasoningStatus('quoting');
@@ -257,6 +419,15 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     }
   };
 
+  const specChips = [
+    eventSpecs.event_type && `Event: ${eventSpecs.event_type}`,
+    (eventSpecs.locality || eventSpecs.city) &&
+    `Location: ${[eventSpecs.locality, eventSpecs.city].filter(Boolean).join(', ')}`,
+    eventSpecs.guest_count && `Guests: ${eventSpecs.guest_count}`,
+    eventSpecs.budget_max && `Budget: ₹${Number(eventSpecs.budget_max).toLocaleString('en-IN')}`,
+    eventSpecs.booking_date && `Date: ${eventSpecs.booking_date}`,
+  ].filter(Boolean) as string[];
+
   return (
     <div
       style={{
@@ -266,7 +437,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
       }}
       className="rounded-3xl border overflow-hidden max-w-7xl mx-auto flex flex-col md:flex-row h-[780px] max-h-[85vh] transition-colors duration-300"
     >
-      {/* Sidebar: Conversation Sessions & Quick Launchers */}
+      {/* Sidebar: Persisted Conversation Sessions */}
       <div
         style={{
           backgroundColor: 'var(--bg-card)',
@@ -274,7 +445,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
         }}
         className="w-full md:w-72 border-r flex flex-col justify-between p-4 flex-shrink-0 hidden sm:flex"
       >
-        <div className="space-y-4">
+        <div className="space-y-4 overflow-y-auto">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Bot style={{ color: 'var(--accent-primary)' }} className="w-4 h-4" />
@@ -301,7 +472,6 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             </button>
           </div>
 
-          {/* New Chat Primary Button */}
           <button
             type="button"
             onClick={handleNewConversation}
@@ -315,30 +485,44 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             <span>New Event Conversation</span>
           </button>
 
-          {/* Session History List */}
+          {/* Persisted SQL Session History List */}
           <div className="space-y-1 pt-2">
             <span
               style={{ color: 'var(--text-muted)' }}
-              className="text-[10px] uppercase font-semibold tracking-wider block px-2 mb-1"
+              className="text-[10px] uppercase font-semibold tracking-wider flex items-center justify-between px-2 mb-1"
             >
-              Recent Planning Sessions
+              <span>Saved Planning History</span>
+              {isLoadingThreads && <Loader2 className="w-3 h-3 animate-spin" />}
             </span>
-            {savedThreads.map((t) => (
-              <div
-                key={t.id}
-                style={{
-                  backgroundColor: t.id === threadId ? 'var(--accent-subtle)' : 'transparent',
-                  color: t.id === threadId ? 'var(--accent-hover)' : 'var(--text-secondary)',
-                }}
-                className="p-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-              >
-                <MessageSquare className="w-3.5 h-3.5 opacity-70 flex-shrink-0" />
-                <span className="truncate flex-1">{t.title}</span>
-                <span style={{ color: 'var(--text-muted)' }} className="text-[10px]">
-                  {t.timestamp}
-                </span>
+
+            {threads.length === 0 && !isLoadingThreads ? (
+              <div style={{ color: 'var(--text-muted)' }} className="text-[11px] px-2 py-3">
+                No saved conversations yet. Start chatting to persist your event plan.
               </div>
-            ))}
+            ) : (
+              threads.map((t) => (
+                <div
+                  key={t.id}
+                  onClick={() => handleLoadThread(t.id)}
+                  style={{
+                    backgroundColor: t.id === threadId ? 'var(--accent-subtle)' : 'transparent',
+                    color: t.id === threadId ? 'var(--accent-hover)' : 'var(--text-secondary)',
+                  }}
+                  className="p-2.5 rounded-xl flex items-center gap-2 text-xs font-medium cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 opacity-70 flex-shrink-0" />
+                  <span className="truncate flex-1">{t.title}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteThread(e, t.id)}
+                    className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-rose-500 transition-opacity cursor-pointer"
+                    title="Delete thread"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -349,9 +533,11 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
         >
           <div className="flex items-center gap-1.5">
             <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>LangGraph Multi-Agent Connected</span>
+            <span>Live Gemini + LangGraph Connected</span>
           </div>
-          <div className="truncate">Active Theme: <span className="font-semibold">{theme.name}</span></div>
+          <div className="truncate">
+            Active Theme: <span className="font-semibold">{theme.name}</span>
+          </div>
         </div>
       </div>
 
@@ -388,13 +574,13 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     backgroundColor: 'var(--badge-bg)',
                     color: 'var(--badge-text)',
                   }}
-                  className="px-2 py-0.2 rounded-full text-[10px] font-semibold uppercase"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase"
                 >
-                  v2.0 Orchestrator
+                  Live Tool-Calling
                 </span>
               </div>
               <p style={{ color: 'var(--text-muted)' }} className="text-[11px]">
-                Deterministic quotations, hybrid semantic vector search, and HITL authorization
+                Google Places discovery, INR budget optimization, real-world advice &amp; HITL approval
               </p>
             </div>
           </div>
@@ -404,16 +590,76 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             onClick={handleNewConversation}
             style={{ color: 'var(--text-muted)' }}
             className="p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-            title="Clear Chat"
+            title="Start Fresh Conversation"
           >
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Dynamic Reasoning Progress Badge */}
-        {reasoningStatus !== 'idle' && (
-          <div className="px-5 py-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-            <ReasoningBadge status={reasoningStatus} label={reasoningLabel} />
+        {/* Extracted Structured Event Requirements Context Strip */}
+        {specChips.length > 0 && (
+          <div
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-subtle)',
+            }}
+            className="px-5 py-2 border-b flex flex-wrap items-center gap-1.5"
+          >
+            <span style={{ color: 'var(--text-muted)' }} className="text-[10px] uppercase font-semibold mr-1">
+              Captured Specs:
+            </span>
+            {specChips.map((chip, idx) => (
+              <span
+                key={idx}
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-primary)',
+                  color: 'var(--text-secondary)',
+                }}
+                className="px-2 py-0.5 rounded-full border text-[11px] font-medium"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Authentic Backend Reasoning & Tool Activity Strip */}
+        {(reasoningStatus !== 'idle' || liveToolEvents.length > 0) && (
+          <div
+            className="px-5 py-2.5 border-b space-y-2"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            {reasoningStatus !== 'idle' && (
+              <ReasoningBadge status={reasoningStatus} label={reasoningLabel} />
+            )}
+            {liveToolEvents.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {liveToolEvents.map((te, idx) => (
+                  <span
+                    key={`${te.tool_name}-${idx}`}
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-primary)',
+                      color: 'var(--text-secondary)',
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium"
+                  >
+                    {te.status === 'started' ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                    ) : te.status === 'error' ? (
+                      <AlertCircle className="w-3 h-3 text-rose-500" />
+                    ) : (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                    )}
+                    <span className="font-semibold">{te.tool_name}</span>
+                    {te.duration_ms != null && (
+                      <span className="opacity-65">({te.duration_ms}ms)</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -433,55 +679,74 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 key={msg.id}
                 className={`flex gap-3 max-w-3xl ${isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'}`}
               >
-                {/* Avatar Icon */}
                 <div
                   style={
                     isUser
                       ? {
-                          backgroundColor: 'var(--bg-subtle)',
-                          borderColor: 'var(--border-primary)',
-                          color: 'var(--text-primary)',
-                        }
+                        backgroundColor: 'var(--bg-subtle)',
+                        borderColor: 'var(--border-primary)',
+                        color: 'var(--text-primary)',
+                      }
                       : {
-                          backgroundColor: 'var(--accent-primary)',
-                          color: '#FFFFFF',
-                        }
+                        backgroundColor: 'var(--accent-primary)',
+                        color: '#FFFFFF',
+                      }
                   }
                   className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 border shadow-sm text-xs mt-1"
                 >
                   {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4 text-white" />}
                 </div>
 
-                {/* Message Bubble */}
                 <div className="space-y-3 flex-1 min-w-0">
+                  {/* Persisted Tool Trace Pills for this Message */}
+                  {!isUser && msg.toolEvents && msg.toolEvents.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.toolEvents.map((te, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-primary)',
+                            color: 'var(--text-muted)',
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium"
+                          title={te.summary || te.tool_name}
+                        >
+                          <Wrench className="w-2.5 h-2.5" />
+                          <span>{te.tool_name}</span>
+                          {te.duration_ms != null && <span>• {te.duration_ms}ms</span>}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   <div
                     style={
                       isUser
                         ? {
-                            backgroundColor: 'var(--accent-primary)',
-                            color: '#FFFFFF',
-                          }
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF',
+                        }
                         : {
-                            backgroundColor: 'var(--bg-card)',
-                            borderColor: 'var(--border-primary)',
-                            color: 'var(--text-primary)',
-                          }
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-primary)',
+                          color: 'var(--text-primary)',
+                        }
                     }
-                    className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line shadow-sm border ${
-                      isUser ? 'rounded-tr-none' : 'rounded-tl-none'
-                    }`}
+                    className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line shadow-sm border ${isUser ? 'rounded-tr-none' : 'rounded-tl-none'
+                      }`}
                   >
-                    {msg.content}
+                    {msg.content || (msg.isStreaming ? 'Thinking...' : '')}
                   </div>
 
-                  {/* Candidate Venue Cards if emitted by LangGraph agent */}
+                  {/* Candidate Venue Cards */}
                   {msg.candidateVenues && msg.candidateVenues.length > 0 && (
                     <div className="space-y-2 pt-1">
                       <div
                         style={{ color: 'var(--text-muted)' }}
                         className="text-[11px] uppercase tracking-wider font-semibold"
                       >
-                        Recommended Landmark Spaces ({msg.candidateVenues.length})
+                        Recommended Spaces ({msg.candidateVenues.length})
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {msg.candidateVenues.map((cv: CandidateVenueSummary) => (
@@ -489,7 +754,11 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                             key={cv.venue_id}
                             venue={cv}
                             onSelectVenue={(vName) =>
-                              handleSendMessage(`I want to explore booking ${vName}. Please check available dates and calculate a quotation.`)
+                              handleSendMessage(
+                                cv.source === 'google_places' || cv.source === 'openstreetmap'
+                                  ? `Tell me full details for ${vName} (place ID ${cv.venue_id}) and compare its suitability for my event.`
+                                  : `Tell me about ${vName} availability, rules, and pricing breakdown.`
+                              )
                             }
                           />
                         ))}
@@ -497,7 +766,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     </div>
                   )}
 
-                  {/* Budget Scenarios Comparison Card if emitted */}
+                  {/* Budget Scenarios Card */}
                   {msg.budgetScenarios && msg.budgetScenarios.length > 0 && (
                     <div className="space-y-2 pt-1">
                       <div
@@ -540,7 +809,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     </div>
                   )}
 
-                  {/* Vendor Recommendations Card if emitted */}
+                  {/* Vendor Recommendations Card */}
                   {msg.recommendedVendors && msg.recommendedVendors.length > 0 && (
                     <div className="space-y-2 pt-1">
                       <div
@@ -583,7 +852,28 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     </div>
                   )}
 
-                  {/* Human-in-the-Loop Approval Card if draft booking is pending approval */}
+                  {/* Interactive Clarification Questions */}
+                  {!isUser && msg.clarificationQuestions && msg.clarificationQuestions.length > 0 && !msg.isStreaming && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {msg.clarificationQuestions.map((q, qi) => (
+                        <button
+                          key={qi}
+                          type="button"
+                          onClick={() => setInputText(q)}
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-primary)',
+                            color: 'var(--text-secondary)',
+                          }}
+                          className="px-2.5 py-1 rounded-full border text-[11px] hover:border-[var(--accent-primary)] transition-colors cursor-pointer"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Human-in-the-Loop Approval Card */}
                   {msg.approvalRequired && msg.draftBooking && (
                     <HumanApprovalCard
                       draftBooking={msg.draftBooking}
@@ -594,12 +884,11 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     />
                   )}
 
-                  {/* Booking Receipt Card if booking is confirmed */}
+                  {/* Booking Receipt Card */}
                   {msg.draftBooking && msg.draftBooking.status === 'CONFIRMED' && (
                     <BookingReceiptCard booking={msg.draftBooking} />
                   )}
 
-                  {/* Timestamp */}
                   <div
                     style={{ color: 'var(--text-muted)' }}
                     className={`text-[10px] ${isUser ? 'text-right' : 'text-left'}`}
@@ -664,7 +953,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Ask Eventora about venues, dates, capacity, or quotations in India..."
+              placeholder="Ask Eventora anything — venues, budgets, timelines, vendors, or real-world event advice..."
               disabled={isProcessing}
               style={{
                 backgroundColor: 'var(--bg-input)',
